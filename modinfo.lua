@@ -51,13 +51,4 @@ icon = "icon.tex"
 
 configuration_options =
 {
-	-- {
-	-- 	name = "show_hp",
-	-- 	label = "Show HP",
-	-- 	options =	{
-	-- 					{description = "Yes", data = true},
-	-- 					{description = "No", data = false},
-	-- 				},
-	-- 	default = true,
-	-- },
 }

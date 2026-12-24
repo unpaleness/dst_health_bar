@@ -29,6 +29,10 @@ local TRANSLATIONS = {
         en = "Show hp on mouse over",
         ru = "Показывать при наведении мыши",
     },
+    hiCheckboxOtherShowBelow = {
+        en = "Show health below entities",
+        ru = "Показывать здоровье снизу",
+    },
     hiCheckboxVisibilityAllies = {
         en = "Allies",
         ru = "Союзники",

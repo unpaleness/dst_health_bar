@@ -143,30 +143,12 @@ local function HiClientOnEntityPassive(inst)
 end
 
 local function HiClientOnCurrentRiderGuidDirty(inst)
-    local oldRiderGuid = inst._hiCurrentRiderGuid
-    local newRiderGuid = inst._hiCurrentRiderGuidReplicated:value()
-    -- print("HiClientOnCurrentRiderGuidDirty", inst, oldRiderGuid, newRiderGuid)
-    -- hack, as on mastersim beefalo goes to limbo and we need to recreate a widget for it
+    -- A mounted beefalo enters limbo on the host but still needs its HP widget.
     local widgetRideable = HiClientTryCreateHpWidget(inst)
     if widgetRideable ~= nil then
         widgetRideable:CancelRemoving()
+        widgetRideable:SetRiderGuid(inst._hiCurrentRiderGuidReplicated:value())
     end
-    --
-    if newRiderGuid ~= 0 then
-        local widget = GLOBAL.HI_SETTINGS.cached_hp_widgets[newRiderGuid]
-        -- we adjust hp bar of the new rider to exclude collision with a rideable entity
-        if widget then
-            widget.isRider = true
-        end
-    end
-    if oldRiderGuid ~= 0 then
-        local widget = GLOBAL.HI_SETTINGS.cached_hp_widgets[oldRiderGuid]
-        -- we restore hp bar position of the old rider
-        if widget then
-            widget.isRider = false
-        end
-    end
-    inst._hiCurrentRiderGuid = newRiderGuid
 end
 
 --[[
@@ -425,7 +407,6 @@ local function InitPrefab(inst)
         -- introduce this value as the last value stored by client to calculate health diff upon replicated health value update
         inst._hiCurrentHealth = 0
         inst._hiMaxHealth = 0
-        inst._hiCurrentRiderGuid = 0
         inst:ListenForEvent("exitlimbo", HiClientOnExitLimbo)
         inst:ListenForEvent("entitywake", HiClientOnWake)
         inst:ListenForEvent("enterlimbo", HiClientOnEnterLimbo)

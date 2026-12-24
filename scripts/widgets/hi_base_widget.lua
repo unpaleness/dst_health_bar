@@ -1,7 +1,5 @@
 local Widget = require "widgets/widget"
 
--- local HEIGHT_SCALE = 60
-
 local HiBaseWidget = Class(Widget, function(self)
     Widget._ctor(self, "HiBaseWidget")
 	self.target = nil
@@ -13,20 +11,19 @@ local HiBaseWidget = Class(Widget, function(self)
     self:StartUpdating()
 end)
 
-function HiBaseWidget:GetPosition()
+function HiBaseWidget:GetWorldAnchor()
     if self.target ~= nil and self.target:IsValid() then
         self.targetLastPosition = self.target:GetPosition()
     end
-    if self.targetLastPosition == nil then
+    return self.targetLastPosition
+end
+
+function HiBaseWidget:GetPosition()
+    local anchor = self:GetWorldAnchor()
+    if anchor == nil then
         return nil
     end
-    -- local height = 0
-    -- local physics = target.Physics
-    -- if physics then
-    --     height = physics:GetHeight()
-    -- end
-    local x, y = TheSim:GetScreenPos(self.targetLastPosition:Get())
-    -- return Vector3(x, y + height * HEIGHT_SCALE, 0)
+    local x, y = TheSim:GetScreenPos(anchor:Get())
     return Vector3(x, y, 0)
 end
 
