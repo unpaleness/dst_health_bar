@@ -54,7 +54,6 @@ local OTHER_CHECKBOXES_DATA = {
     { locKey = "hiCheckboxOtherOutOfBattlePlayers", offset_y = PADDING_VERTICAL_SMALL },
     { locKey = "hiCheckboxOtherOutOfBattleAllies", offset_y = PADDING_VERTICAL_SMALL },
     { locKey = "hiCheckboxOtherShowOnMouseOver", offset_y = PADDING_VERTICAL_SMALL },
-    { locKey = "hiCheckboxOtherShowBelow", offset_y = PADDING_VERTICAL_SMALL },
 }
 
 local FADE_ANIMATION_TIME_DATA = {

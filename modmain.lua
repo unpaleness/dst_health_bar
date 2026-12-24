@@ -83,7 +83,7 @@ local function HiClientTrySpawnDamageWidget(inst)
         return
     end
     local damage_widget = GLOBAL.ThePlayer.HUD.overlayroot:AddChild(HiDamageWidget(inst._hiCurrentHealthReplicated:value() - inst._hiCurrentHealth))
-    damage_widget:SetTarget(inst)
+    damage_widget:SetTarget(HiHpWidget.GetDamageOrigin(inst))
 end
 
 local function HiClientOnHealthDirty(inst)

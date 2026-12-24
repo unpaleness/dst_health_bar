@@ -7,10 +7,7 @@ local HP_SIZE_Y = 20
 local BOX_BG_PADDING = 6
 local BOX_INNER_PADDING = 6
 local BOX_BG_MIN_SIZE = 6
-local HP_WIDGET_OFFSET = Vector3(0, -20, 0)
-local HP_WIDGET_RIDER_OFFSET = Vector3(0, 50, 0)
 local ABOVE_GAP = 8
-local WORLD_UP = Vector3(0, 1, 0)
 
 local STATE_NEUTRAL = 1
 local STATE_FRIEND = 2
@@ -31,54 +28,9 @@ local SHOW_ONLY_IN_COMBAT = 2
 local SHOW_PLAYERS_OUT_OF_COMBAT = 3
 local SHOW_ALLIES_OUT_OF_COMBAT = 4
 local SHOW_ON_MOUSE_OVER = 5
-local SHOW_BELOW = 6
 
 local FONT_SIZE_MAX = 50
 local FONT_SIZE_MIN = 10
-
--- GetVisualBB includes AnimState scale. Check Transform scale separately on
--- one local animation frame, without resizing an actual game entity.
-local boundsIncludeTransform
-local function CheckTransformScale()
-    local probe = CreateEntity()
-    probe.entity:AddTransform()
-    probe.entity:AddAnimState()
-    probe.Transform:SetFourFaced()
-    probe.AnimState:SetBank("wilson")
-    probe.AnimState:SetBuild("wilson")
-    probe.AnimState:PlayAnimation("idle")
-    local _, y1 = probe.AnimState:GetVisualBB()
-    probe.Transform:SetScale(2, 2, 2)
-    local _, y2 = probe.AnimState:GetVisualBB()
-    probe:Remove()
-    return y1 ~= nil and y2 ~= nil and y1 < 0 and y2 < y1 * 1.5
-end
-
-local function GetVisualHeight(target)
-    local anim = target.AnimState
-    if anim == nil or anim.GetVisualBB == nil then
-        return nil
-    end
-    -- Animation Y points down. The top is relative to the origin, which
-    -- can be well below the bottom of the sprite for flying creatures.
-    local _, minY, _, maxY = anim:GetVisualBB()
-    if not (minY and maxY and minY < maxY and minY < 0 and maxY < math.huge) then
-        return nil
-    end
-    local height = -minY
-    local _, scaleY = target.Transform:GetScale()
-    if scaleY ~= 1 and scaleY ~= nil then
-        if boundsIncludeTransform == nil then
-            boundsIncludeTransform = CheckTransformScale()
-        end
-        if not boundsIncludeTransform then
-            height = height * math.abs(scaleY)
-        end
-    end
-    if height > 0 and height < math.huge then
-        return height
-    end
-end
 
 local function GetHpWidgetState(target)
     if target == nil then
@@ -111,7 +63,6 @@ end
 
 local HiHpWidget = Class(HiBaseWidget, function(self, hp, maxHp)
     HiBaseWidget._ctor(self, "HiHpWidget")
-    self.offset = HP_WIDGET_OFFSET
     self.hpBarSizeX = HP_SIZE_X
     self.hpBarSizeY = HP_SIZE_Y
     self.textSize = FONT_SIZE_MAX
@@ -122,8 +73,6 @@ local HiHpWidget = Class(HiBaseWidget, function(self, hp, maxHp)
     self.isStructure = false
     self.isWallOrBoat = false
     self.riderGuid = 0
-    self.showBelow = false
-    self.isAbove = false
     self.isInInventory = false
     self.isHovered = false
     self.isToRemove = false
@@ -156,7 +105,7 @@ local HiHpWidget = Class(HiBaseWidget, function(self, hp, maxHp)
     self:UpdateWhilePaused(false)
 end)
 
-function HiHpWidget:GetScaledValues(value)
+local function GetScaledValues(value, widgetScale)
     -- Let's say 0.25 scale will be at value <= 1 and 1 scale will be at value >= 200
     local cap_min = 1
     local cap_max = 20000
@@ -165,9 +114,9 @@ function HiHpWidget:GetScaledValues(value)
     -- local clamped_value = math.min(cap_max, math.max(math.abs(value), cap_min))
     local clamped_value = math.clamp(math.abs(value), cap_min, cap_max)
     local scale = math.log(clamped_value) / math.log(cap_max) * (result_max - result_min) + result_min
-    local scale_x = self.widgetScale * math.max(math.floor(HP_SIZE_X * scale), BOX_BG_MIN_SIZE)
-    local scale_y = self.widgetScale * math.max(math.floor(HP_SIZE_Y * scale), BOX_BG_MIN_SIZE)
-    local scale_font = self.widgetScale * math.max(math.floor(FONT_SIZE_MAX * scale), FONT_SIZE_MIN)
+    local scale_x = widgetScale * math.max(math.floor(HP_SIZE_X * scale), BOX_BG_MIN_SIZE)
+    local scale_y = widgetScale * math.max(math.floor(HP_SIZE_Y * scale), BOX_BG_MIN_SIZE)
+    local scale_font = widgetScale * math.max(math.floor(FONT_SIZE_MAX * scale), FONT_SIZE_MIN)
     return scale_x, scale_y, scale_font
 end
 
@@ -196,18 +145,13 @@ end
 
 function HiHpWidget:UpdateTextPosition()
     local offset = (self.hpBarSizeY + self.textSize) * 0.5
-    self.text:SetPosition(0, self.isAbove and offset or -offset)
+    self.text:SetPosition(0, offset)
 end
 
 function HiHpWidget:SetAnchor(target, pos, height)
     self.heightTarget = target
     self.targetLastPosition = pos
     self.topHeight = height
-    local above = height ~= nil
-    if above ~= self.isAbove then
-        self.isAbove = above
-        self:UpdateTextPosition()
-    end
 end
 
 function HiHpWidget:UpdateAnchor(target)
@@ -216,31 +160,65 @@ function HiHpWidget:UpdateAnchor(target)
     end
     local pos = target:GetPosition()
     local previous = self.heightTarget == target and self.topHeight or nil
-    local height = GetVisualHeight(target) or previous
+    local height = HiBaseWidget.GetVisualHeight(target) or previous
     if previous ~= nil then
         height = 0.75 * previous + 0.25 * height
     end
     self:SetAnchor(target, pos, height)
 end
 
-function HiHpWidget:GetWorldAnchor()
-    if self.isAbove then
-        local up = TheCamera and TheCamera.camera_up or WORLD_UP
-        return self.targetLastPosition + up * self.topHeight
+local function GetRider(inst, riderGuid)
+    local rider = HI_SETTINGS.cached_hp_widgets[riderGuid]
+    if rider and not rider.isToRemove and rider.target:IsValid() then
+        return rider.target, rider
     end
-    return self._base.GetWorldAnchor(self)
+    -- The rider entity can exist without its widget.
+    return inst:IsValid() and inst.entity:GetParent() or nil
+end
+
+local function GetVisibleMount(guid)
+    local mount = HI_SETTINGS.mounts_by_rider[guid]
+    if mount and (mount.fadeOpacity > 0 or mount:ShouldShow()) then
+        return mount
+    end
+end
+
+local function GetBarOffset(widgetScale, barHeight, mount)
+    local gap = ABOVE_GAP * widgetScale
+    local y = gap + barHeight * 0.5
+    if mount then
+        y = y + mount.hpBarSizeY + mount.textSize + gap
+    end
+    return Vector3(0, y, 0)
 end
 
 function HiHpWidget:GetOffset(mount)
-    if self.isAbove then
-        local gap = ABOVE_GAP * self.widgetScale
-        local y = gap + self.hpBarSizeY * 0.5
-        if mount then
-            y = y + mount.hpBarSizeY + mount.textSize + gap
-        end
-        return Vector3(0, y, 0)
+    return GetBarOffset(self.widgetScale, self.hpBarSizeY, mount)
+end
+
+function HiHpWidget.GetDamageOrigin(inst)
+    local widget = inst._hiHpWidget
+    local target = inst
+    local anchor = widget
+    local riderGuid = inst._hiCurrentRiderGuidReplicated:value()
+    if riderGuid ~= 0 then
+        local riderTarget, rider = GetRider(inst, riderGuid)
+        target = riderTarget or inst
+        anchor = rider or widget
     end
-    return mount and self.offset + HP_WIDGET_RIDER_OFFSET * self.widgetScale or self.offset
+
+    -- Reuse the last smoothed height without advancing the filter on a hit.
+    local height = anchor and anchor.heightTarget == target and anchor.topHeight
+    height = height or HiBaseWidget.GetVisualHeight(target)
+    local mount = GetVisibleMount(inst._hiServerGuidReplicated:value())
+    if widget then
+        return target, height, widget:GetOffset(mount)
+    end
+
+    -- The health event can precede widget creation, including on a lethal hit.
+    local scale = HI_SETTINGS:GetWidgetScale()
+    local _, barHeight = GetScaledValues(inst._hiMaxHealth, scale)
+    return target, height, GetBarOffset(scale, barHeight, mount)
 end
 
 function HiHpWidget:PositionBars(mount)
@@ -248,7 +226,7 @@ function HiHpWidget:PositionBars(mount)
     if pos == nil then
         return
     end
-    if mount and not self.showBelow and not self.isToRemove then
+    if mount and not self.isToRemove then
         mount:SetAnchor(self.heightTarget, self.targetLastPosition, self.topHeight)
         mount:SetPosition(pos + mount:GetOffset())
     end
@@ -259,31 +237,27 @@ end
 
 function HiHpWidget:UpdatePositions(wasVisible)
     local mounts = HI_SETTINGS.mounts_by_rider
-    local mount = mounts[self.serverGuid]
     -- A departing rider keeps its last height while the mount takes over.
-    if self.showBelow or (mount and self.isToRemove) then
+    if self.isToRemove and mounts[self.serverGuid] then
         if self.fadeOpacity > 0 then
-            self:PositionBars(mount)
+            self:PositionBars(mounts[self.serverGuid])
         end
         return
     end
 
     local target = self.target
     if self.riderGuid ~= 0 then
-        local rider = HI_SETTINGS.cached_hp_widgets[self.riderGuid]
-        if rider and not rider.isToRemove and mounts[self.riderGuid] == self then
+        local rider
+        target, rider = GetRider(self.target, self.riderGuid)
+        if rider and mounts[self.riderGuid] == self then
             -- Release the gap if the rider updated before the end of our fade.
             if wasVisible and self.fadeOpacity == 0 and rider.fadeOpacity > 0 then
                 rider:PositionBars(nil)
             end
             return
         end
-        -- The rider entity can exist without its widget.
-        target = target:IsValid() and target.entity:GetParent() or nil
     end
-    if mount and mount.fadeOpacity == 0 and not mount:ShouldShow() then
-        mount = nil
-    end
+    local mount = GetVisibleMount(self.serverGuid)
     if self.fadeOpacity == 0 and mount == nil then
         return
     end
@@ -343,7 +317,7 @@ function HiHpWidget:UpdateHp(hp, maxHp, force)
         end
         self.text:SetString(resultString)
     end
-    local x, y, textSize = self:GetScaledValues(maxHp)
+    local x, y, textSize = GetScaledValues(maxHp, self.widgetScale)
     if self.hpBarSizeX ~= x or self.hpBarSizeY ~= y then
         self.hpBarSizeX = x
         self.hpBarSizeY = y
@@ -374,11 +348,6 @@ function HiHpWidget:UpdateOpacity()
 end
 
 function HiHpWidget:ApplySettings()
-    local showBelow = HI_SETTINGS:GetOtherOption(SHOW_BELOW)
-    if showBelow ~= self.showBelow then
-        self.showBelow = showBelow
-        self:ResetHeight()
-    end
     self.showOnlyInCombat = HI_SETTINGS:GetOtherOption(SHOW_ONLY_IN_COMBAT)
     self.showPlayersOutOfCombat = HI_SETTINGS:GetOtherOption(SHOW_PLAYERS_OUT_OF_COMBAT)
     self.showAlliesOutOfCombat = HI_SETTINGS:GetOtherOption(SHOW_ALLIES_OUT_OF_COMBAT)

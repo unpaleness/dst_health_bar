@@ -17,8 +17,8 @@ local DEFAULT_SETTINGS = {
     colours = {7, 2, 1, 5},
     -- current player, other players, bosses, structures, other entities, all other normally hidden entities (walls, boats), enemies, friends
     visibilities = {true, true, true, true, true, false, true, true},
-    -- show max hp, only in battle, players out of battle, allies out of battle, on mouse over, below entities
-    others = {false, true, true, true, true, false},
+    -- show max hp, only in battle, players out of battle, allies out of battle, on mouse over
+    others = {false, true, true, true, true},
     -- fade in/out animation time seconds
     fadeAnimationTime = 0.2,
     hideOutOfCombatTime = 2,
