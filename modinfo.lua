@@ -1,13 +1,13 @@
 name = "Health indicators"
 description = [[
-Version: 0.0.26
+Version: 0.0.27
 Features:
 - health bars with dynamic colour coding
 - damage indicators
 - in-game settings
 ]]
 author = "unpaleness"
-version = "0.0.26"
+version = "0.0.27"
 
 steam_description = [[
 [b]A very base health and damage indicators[/b]
@@ -16,7 +16,7 @@ steam_description = [[
 [list]
 [*]health bars are dynamically coloured based on hostility of target (players/allies/neutrals/hostiles)
 [*]health bars are scaled based on max hp of target
-[*]damage indicators emit on HP change (red - damage, green - heal)
+[*]damage indicators emit on HP change
 [*]works on both local games and dedicated servers
 [*]ability to show HP only in active combat
 [*]many user settings to configure behaviour
