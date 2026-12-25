@@ -16,8 +16,8 @@ TASKS
 +DONE - probably show hp temporarily on mouseover?
 +DONE - add configurable size of HP bar
 +DONE - add translations
-+DONE - show health bars and damage numbers above entities
-- add color (and probably icon) to different damage types (pack damage in chunks by type to save brandwidth)
++DONE - show health bars above entities and launch damage numbers at half height
++DONE - group damage by type and colour in one RPC and one widget per target per tick
 - show somehow resistance, armor or affinity (that you deal less or more damage) (TOO HARD)
 - show damage on hp bar with temp indicator and animation
 - probably floor player HP and ceil all other's
@@ -43,5 +43,5 @@ BUGS
 +FIXED - 149/150 after sleep in tent (force update if hp == maxhp)
 +FIXED - hovering dead player's ghost shows some hp
 +FIXED - crash when ThePlayer is changed in game (wonkey <-> any character), widget are not cleaned up properly
-- heal indicator appears when hp bar is created (entity recieves initial hp diff)
++FIXED - heal indicator appears when hp bar is created (entity recieves initial hp diff)
 !- widgets appear on left bottom corner

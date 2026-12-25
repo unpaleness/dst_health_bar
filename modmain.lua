@@ -1,3 +1,7 @@
+local Damage = require "hi_damage"
+local DamageServer = require "hi_damage_server"
+local RPC_NAMESPACE = "dst_health_bar"
+
 local HiHpWidget = nil
 local HiDamageWidget = nil
 
@@ -77,26 +81,28 @@ local function HiClientTryUpdateHpWidgetHp(inst)
     widget:UpdateHp(inst._hiCurrentHealth, inst._hiMaxHealth)
 end
 
-local function HiClientTrySpawnDamageWidget(inst)
-    if GLOBAL.TheNet:IsDedicated() or GLOBAL.ThePlayer == nil or inst._hiCurrentHealth <= 0 or not GLOBAL.CanEntitySeeTarget(GLOBAL.ThePlayer, inst) then
-        -- print("HiClientTrySpawnDamageWidget cannot spawn damage indicator for", inst)
+local function HiClientShowDamage(inst, packet)
+    local player = GLOBAL.ThePlayer
+    if not HiDamageWidget or not player or not player.HUD or not player.HUD.overlayroot
+        or not inst or not inst:IsValid() or not inst._hiInitializedLocal
+        or not GLOBAL.CanEntitySeeTarget(player, inst) then
         return
     end
-    local damage_widget = GLOBAL.ThePlayer.HUD.overlayroot:AddChild(HiDamageWidget(inst._hiCurrentHealthReplicated:value() - inst._hiCurrentHealth))
-    damage_widget:SetTarget(HiHpWidget.GetDamageOrigin(inst))
+    local parts = Damage.Decode(packet)
+    if GLOBAL.next(parts) then
+        local widget = player.HUD.overlayroot:AddChild(HiDamageWidget(parts))
+        widget:SetTarget(HiHpWidget.GetDamageOrigin(inst))
+    end
 end
+
+AddClientModRPCHandler(RPC_NAMESPACE, "damage", HiClientShowDamage)
+local damageRPC = GetClientModRPC(RPC_NAMESPACE, "damage")
 
 local function HiClientOnHealthDirty(inst)
     local healthValue = inst._hiCurrentHealthReplicated:value()
     local maxHealthValue = inst._hiMaxHealthReplicated:value()
-    local healthValueClient = inst._hiCurrentHealth
-	local maxHealthValueClient = inst._hiMaxHealth
-    -- print("HiClientOnHealthDirty:", inst, ":", healthValueClient, " -> ", healthValue, " / ", maxHealthValueClient, " -> ", maxHealthValue)
-	if inst._hiCurrentHealth ~= 0 and healthValue ~= healthValueClient then
-    	HiClientTrySpawnDamageWidget(inst)
-	end
     inst._hiCurrentHealth = healthValue
-	inst._hiMaxHealth = maxHealthValue
+    inst._hiMaxHealth = maxHealthValue
     if healthValue > 0 and maxHealthValue > 0 then
         HiClientTryCreateHpWidget(inst)
     end
@@ -150,32 +156,6 @@ local function HiClientOnCurrentRiderGuidDirty(inst)
         widgetRideable:SetRiderGuid(inst._hiCurrentRiderGuidReplicated:value())
     end
 end
-
---[[
-local function HiClientOnCombinedDamageStringDirty(inst)
-	local combinedDamageStringReplicated = inst._hiCombinedDamageString:value()
-	print("HiClientOnCombinedDamageStringDirty:", inst, ": pack: ", combinedDamageStringReplicated)
-	local tokens = string.split(combinedDamageStringReplicated, ";")
-	for i, token in ipairs(tokens) do
-		print("HiClientOnCombinedDamageStringDirty:", inst, ": tokens: ", i, " - ", token)
-	end
-	if #tokens < 2 then
-		print("HiClientOnCombinedDamageStringDirty:", inst, " bad params pack")
-		return
-	end
-	local value = GLOBAL.tonumber(tokens[1]) or 0
-	local type = tokens[2]
-	if value == nil then
-		print("HiClientOnCombinedDamageStringDirty:", inst, " bad value")
-		return
-	end
-	if value ~= 0 then
-        if not GLOBAL.TheNet:IsDedicated() and GLOBAL.ThePlayer ~= nil then
-            GLOBAL.ThePlayer.HUD.overlayroot:AddChild(HiDamageWidget(inst, value, type))
-        end
-	end
-end
-]]
 
 local function HiClientOnExitLimbo(inst)
     -- print("HiClientOnExitLimbo", inst)
@@ -243,18 +223,44 @@ end
 
 -- Server methods
 
-local function HiServerOnHealthDelta(inst, data)
-    local health_component = inst.components.health
-    if health_component == nil then
-        -- print("HiServerOnHealthDelta", inst, " have no \"health_component\" component")
+-- Send one transient event per target and tick to nearby players.
+local function HiServerSendDamage(inst, parts)
+    if not GLOBAL.next(parts) or not inst:IsValid() or not inst.Network then
         return
     end
-    local delta = health_component.currenthealth - inst._hiCachedLastHealthValue
-    -- print("HiServerOnHealthDelta", inst, health_component.currenthealth, inst._hiCachedLastHealthValue, delta)
-    if GLOBAL.math.abs(delta) >= 1 or health_component.currenthealth == health_component.maxhealth then
-        inst._hiCurrentHealthReplicated:set(health_component.currenthealth)
+    local users = {}
+    local localPlayer = false
+    for _, player in GLOBAL.ipairs(GLOBAL.AllPlayers) do
+        if player:IsValid() and player:GetDistanceSqToInst(inst) <= GLOBAL.ENTITY_POPOUT_RADIUS_SQ then
+            if player == GLOBAL.ThePlayer and not GLOBAL.TheNet:IsDedicated() then
+                localPlayer = true
+            elseif player.userid then
+                users[#users + 1] = player.userid
+            end
+        end
+    end
+    if localPlayer or #users > 0 then
+        local packet = Damage.Encode(parts)
+        if localPlayer then
+            HiClientShowDamage(inst, packet)
+        end
+        if #users > 0 then
+            SendModRPCToClient(damageRPC, users, inst, packet)
+        end
+    end
+end
+
+local function HiServerOnHealthDelta(inst, data)
+    local health = inst.components.health
+    if not health then
+        return
+    end
+    local delta = health.currenthealth - inst._hiCachedLastHealthValue
+    if GLOBAL.math.abs(delta) >= 1 or health:IsDead() or health.currenthealth == health:GetMaxWithPenalty() then
+        inst._hiCurrentHealthReplicated:set(health.currenthealth)
         inst._hiCachedLastHealthValue = inst._hiCurrentHealthReplicated:value()
     end
+    DamageServer.OnHealthDelta(inst, data, HiServerSendDamage)
 end
 
 local function HiServerOnStartFollowing(inst, data)
@@ -267,25 +273,6 @@ local function HiServerOnStopFollowing(inst, data)
 	-- print("HiServerOnStopFollowing", inst, data.leader)
 	inst._hiFollowTargetGuidReplicated:set(0)
 end
-
---[[
-local function HiServerOnAttacked(inst, data)
-	local combatComponent = inst.components.combat
-    if combatComponent == nil then
-		print("HiServerOnHealthDelta", inst, "have no \"combat\" component")
-		return
-	end
-	if data == nil or data.original_damage == nil or data.damageresolved == nil then
-		return
-	end
-	local damage_blocked = data.original_damage - data.damageresolved
-	if damage_blocked > 0 then
-		local damage_string = tostring(damage_blocked) .. ";blocked"
-		inst._hiCombinedDamageString:set_local(damage_string)
-		inst._hiCombinedDamageString:set(damage_string)
-	end
-end
-]]
 
 local function HiServerOnRiderChange(inst, data)
     -- print("HiServerOnRiderChanged", inst, data and data.newrider or nil)
@@ -320,6 +307,8 @@ local function HiServerOnChangeGhost(inst)
 end
 
 local function HiServerProcessHealthComponent(health)
+    DamageServer.AttachHealth(health)
+    health.inst._hiCachedLastHealthValue = health.currenthealth
 	health.inst._hiCurrentHealthReplicated:set(health.currenthealth)
 	health.inst._hiMaxHealthReplicated:set(health.maxhealth)
 	local OldSetMaxHealth = health.SetMaxHealth
@@ -342,6 +331,7 @@ local function HiServerProcessHealthComponent(health)
 end
 
 local function HiServerProcessCombatComponent(combat)
+    DamageServer.AttachCombat(combat, HiServerSendDamage)
 	local function OnChangeTarget(component, oldTarget, newTarget)
         -- print("OnChangeTarget (server)", component.inst, oldTarget, newTarget)
         component.inst._hiCombatTargetGuidReplicated:set(newTarget and newTarget._hiServerGuidReplicated:value() or 0)
@@ -386,15 +376,12 @@ local function InitPrefab(inst)
     inst._hiIsBeingDomesticatedReplicated = GLOBAL.net_bool(inst.GUID, "_hiIsBeingDomesticatedReplicated", "hiOnIsBeingDomesticatedDirty")
     inst._hiIsGhostReplicated = GLOBAL.net_bool(inst.GUID, "_hiIsGhostReplicated", "hiOnIsGhostDirty")
     inst._hiIsGhostReplicated:set(inst:HasTag("playerghost"))
-    -- this is a packed value+string data about damage replicated to client
-    -- inst._hiCombinedDamageString = GLOBAL.net_string(inst.GUID, "_hiCombinedDamageString_replicated", "hiOnCombinedDamageStringDirty")
     if GLOBAL.TheWorld.ismastersim then
         -- print("AddPrefabPostInitAny:", inst, ": setting up server subscriptions")
         inst._hiCachedLastHealthValue = 0
         inst:ListenForEvent("healthdelta", HiServerOnHealthDelta)
         inst:ListenForEvent("startfollowing", HiServerOnStartFollowing)
         inst:ListenForEvent("stopfollowing", HiServerOnStopFollowing)
-        -- inst:ListenForEvent("attacked", HiServerOnAttacked)
         inst:ListenForEvent("riderchanged", HiServerOnRiderChange)
         inst:ListenForEvent("onputininventory", HiServerOnInInventoryChange)
         inst:ListenForEvent("ondropped", HiServerOnInInventoryChange)
@@ -404,7 +391,6 @@ local function InitPrefab(inst)
     end
     if not GLOBAL.TheNet:IsDedicated() then
         -- print("AddPrefabPostInitAny:", inst, ": setting up client subscriptions")
-        -- introduce this value as the last value stored by client to calculate health diff upon replicated health value update
         inst._hiCurrentHealth = 0
         inst._hiMaxHealth = 0
         inst:ListenForEvent("exitlimbo", HiClientOnExitLimbo)
@@ -419,7 +405,6 @@ local function InitPrefab(inst)
         inst:ListenForEvent("hiOnMaxHealthDirty", HiClientOnHealthDirty)
         inst:ListenForEvent("hiOnCombatTargetDirty", HiClientOnCombatTargetDirty)
         inst:ListenForEvent("hiOnFollowTargetDirty", HiClientOnFollowTargetDirty)
-        -- inst:ListenForEvent("hiOnCombinedDamageStringDirty", HiClientOnCombinedDamageStringDirty)
         inst:ListenForEvent("hiOnCurrentRiderGuidDirty", HiClientOnCurrentRiderGuidDirty)
         inst:ListenForEvent("hiOnIsInInventoryDirty", HiOnIsInInventoryDirty)
         inst:ListenForEvent("hiOnIsBeingDomesticatedDirty", HiOnIsBeingDomesticatedDirty)

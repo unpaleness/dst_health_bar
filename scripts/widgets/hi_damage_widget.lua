@@ -1,70 +1,84 @@
+local Damage = require "hi_damage"
 local Text = require "widgets/text"
 local HiBaseWidget = require "widgets/hi_base_widget"
 
 local LIFETIME = 1.0
 local SPEED = 100.0
 local ACCELERATION = -100.0
-local COLOR_DAMAGE = {1, 0, 0, 1}
-local COLOR_HEAL = {0, 1, 0, 1}
-local COLOR_BLOCKED = {1, 1, 1, 1}
 local FONT_SIZE_MAX = 50
 local FONT_SIZE_MIN = 10
 
-local function GetFontSize(value)
-    -- Let's say 0.25 scale will be at value <= 1 and 1 scale will be at value >= 200
+local function GetFontSize(parts)
+    local damage, full = 0, 0
+    for id, part in pairs(parts) do
+        if id ~= Damage.HEAL then
+            damage = damage + part.amount
+            full = full + part.full
+        end
+    end
+    local value = damage > 0 and damage or full
+    if value == 0 and parts[Damage.HEAL] then
+        value = parts[Damage.HEAL].amount
+    end
+
     local cap_min = 1
     local cap_max = 200
     local result_min = 0.33
     local result_max = 1
-    -- local clamped_value = math.min(cap_max, math.max(math.abs(value), cap_min))
     local clamped_value = math.clamp(math.abs(value), cap_min, cap_max)
     local scale = math.log(clamped_value) / math.log(cap_max) * (result_max - result_min) + result_min
     local settingsScale = HI_SETTINGS:GetWidgetScale()
     return math.max(math.floor(FONT_SIZE_MAX * scale * settingsScale), FONT_SIZE_MIN)
 end
 
-local function HiFormatFloat(value)
-    local result = math.abs(value)
-    result = math.max(result, 0.5)
-    -- if result < 1 then
-    --     return math.floor(result * 1000 + 0.5) / 1000
-    -- end
-    return math.floor(result + 0.5)
+local function RoundAmount(value)
+    -- Preserve a real zero for full blocks, but display any positive hit as at least 1.
+    return value == 0 and 0 or math.floor(math.max(math.abs(value), 0.5) + 0.5)
 end
 
-local HiDamageWidget = Class(HiBaseWidget, function(self, hp_diff, type)
+local function FormatPart(id, part)
+    local label = tostring(RoundAmount(part.amount))
+    if id == Damage.HEAL then
+        return "+" .. label
+    elseif part.blocked > 0 then
+        return label .. "(" .. RoundAmount(part.full) .. ")"
+    end
+    return label
+end
+
+local HiDamageWidget = Class(HiBaseWidget, function(self, parts)
     HiBaseWidget._ctor(self, "HiDamageWidget")
     self.time = 0
+    local angle = math.random() * math.pi
+    self.direction = Vector3(math.cos(angle), math.sin(angle), 0)
 
-    local random_angle = math.random() * math.pi
-    self.direction = Vector3(math.cos(random_angle), math.sin(random_angle), 0)
-
-    local formatted_hp_diff = HiFormatFloat(hp_diff)
-    local hp_diff_string = tostring(formatted_hp_diff)
-    local value_color = COLOR_DAMAGE
-    if type == "blocked" then
-        value_color = COLOR_BLOCKED
-        hp_diff_string = "BLOCKED " .. hp_diff_string
-    elseif hp_diff > 0 then
-        value_color = COLOR_HEAL
-        hp_diff_string = "+" .. hp_diff_string
+    -- Each Text has its own colour, but the entire row moves as one widget.
+    local fontSize = GetFontSize(parts)
+    local gap = fontSize * 0.25
+    local labels = {}
+    local width = 0
+    for id = 1, #Damage.colours do
+        local part = parts[id]
+        if part then
+            local text = self:AddChild(Text(BODYTEXTFONT, fontSize, FormatPart(id, part), Damage.colours[id]))
+            local labelWidth = text:GetRegionSize()
+            if #labels > 0 then
+                width = width + gap
+            end
+            labels[#labels + 1] = { text = text, center = width + labelWidth * 0.5 }
+            width = width + labelWidth
+        end
     end
-    local font_size = GetFontSize(hp_diff)
-    self.text = self:AddChild(Text(BODYTEXTFONT, font_size, hp_diff_string, value_color))
+    for _, label in ipairs(labels) do
+        label.text:SetPosition(label.center - width * 0.5, 0, 0)
+    end
     self:SetFadeAlpha(HI_SETTINGS:GetDamageNumberOpacity())
-    self:UpdateWhilePaused(false)
 end)
 
-function HiDamageWidget:SetTarget(target, height, offset)
-    -- Keep the launch height and bar offset independent of later animation frames.
+function HiDamageWidget:SetTarget(target, height)
+    -- Keep the launch height independent of later animation frames.
     self.topHeight = height
-    self.offset = offset
     HiBaseWidget.SetTarget(self, target)
-end
-
-function HiDamageWidget:Kill()
-    self.text:Kill()
-    self._base.Kill(self)
 end
 
 function HiDamageWidget:OnUpdate(dt)
