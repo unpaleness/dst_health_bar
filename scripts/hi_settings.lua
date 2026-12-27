@@ -17,8 +17,9 @@ local DEFAULT_SETTINGS = {
     colours = {7, 2, 1, 5},
     -- current player, other players, bosses, structures, other entities, all other normally hidden entities (walls, boats), enemies, friends
     visibilities = {true, true, true, true, true, false, true, true},
-    -- show max hp, only in battle, players out of battle, allies out of battle, on mouse over
-    others = {false, true, true, true, true},
+    -- max hp, only in battle, players out of battle, allies out of battle, mouse over,
+    -- damage types, blocked damage
+    others = {false, true, true, true, true, false, false},
     -- fade in/out animation time seconds
     fadeAnimationTime = 0.2,
     hideOutOfCombatTime = 2,
@@ -159,7 +160,12 @@ function HiSettings:Load()
             end
         end
         if decoded_data.others ~= nil then
-            for i = 1, math.min(#self.data.others, #decoded_data.others) do
+            -- The six-option layout used slot 6 for the old health bar position.
+            local count = #decoded_data.others
+            if count == 6 then
+                count = 5
+            end
+            for i = 1, math.min(#self.data.others, count) do
                 self.data.others[i] = decoded_data.others[i]
             end
         end

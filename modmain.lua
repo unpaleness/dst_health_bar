@@ -88,9 +88,9 @@ local function HiClientShowDamage(inst, packet)
         or not GLOBAL.CanEntitySeeTarget(player, inst) then
         return
     end
-    local parts = Damage.Decode(packet)
-    if GLOBAL.next(parts) then
-        local widget = player.HUD.overlayroot:AddChild(HiDamageWidget(parts))
+    local row = HiDamageWidget.PrepareRow(Damage.Decode(packet))
+    if row then
+        local widget = player.HUD.overlayroot:AddChild(HiDamageWidget(row))
         widget:SetTarget(HiHpWidget.GetDamageOrigin(inst))
     end
 end

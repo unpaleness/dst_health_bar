@@ -4,6 +4,7 @@ local TEMPLATES = require "widgets/redux/templates"
 
 local PADDING_VERTICAL_BIG = 75
 local PADDING_VERTICAL_SMALL = 50
+local OTHER_CHECKBOX_SPACING = 40
 local PADDING_HORIZONTAL_CHECKBOXES = -150
 local HEIGHT = 600
 local COLUMN_WIDTH = 400
@@ -50,10 +51,12 @@ local VISIBILITY_CHECKBOXES_DATA = {
 
 local OTHER_CHECKBOXES_DATA = {
     { locKey = "hiCheckboxOtherMaxHealth", offset_y = PADDING_VERTICAL_BIG },
-    { locKey = "hiCheckboxOtherOnlyInBattle", offset_y = PADDING_VERTICAL_SMALL },
-    { locKey = "hiCheckboxOtherOutOfBattlePlayers", offset_y = PADDING_VERTICAL_SMALL },
-    { locKey = "hiCheckboxOtherOutOfBattleAllies", offset_y = PADDING_VERTICAL_SMALL },
-    { locKey = "hiCheckboxOtherShowOnMouseOver", offset_y = PADDING_VERTICAL_SMALL },
+    { locKey = "hiCheckboxOtherOnlyInBattle", offset_y = OTHER_CHECKBOX_SPACING },
+    { locKey = "hiCheckboxOtherOutOfBattlePlayers", offset_y = OTHER_CHECKBOX_SPACING },
+    { locKey = "hiCheckboxOtherOutOfBattleAllies", offset_y = OTHER_CHECKBOX_SPACING },
+    { locKey = "hiCheckboxOtherShowOnMouseOver", offset_y = OTHER_CHECKBOX_SPACING },
+    { locKey = "hiCheckboxOtherShowDamageTypes", offset_y = OTHER_CHECKBOX_SPACING },
+    { locKey = "hiCheckboxOtherShowBlockedDamage", offset_y = OTHER_CHECKBOX_SPACING },
 }
 
 local FADE_ANIMATION_TIME_DATA = {

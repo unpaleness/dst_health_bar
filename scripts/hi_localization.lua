@@ -29,6 +29,14 @@ local TRANSLATIONS = {
         en = "Show hp on mouse over",
         ru = "Показывать при наведении мыши",
     },
+    hiCheckboxOtherShowDamageTypes = {
+        en = "Show damage types",
+        ru = "Показывать типы урона",
+    },
+    hiCheckboxOtherShowBlockedDamage = {
+        en = "Show blocked damage",
+        ru = "Заблокированный урон",
+    },
     hiCheckboxVisibilityAllies = {
         en = "Allies",
         ru = "Союзники",
