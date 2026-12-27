@@ -55,10 +55,9 @@ local HiDamageWidget = Class(HiBaseWidget, function(self, hp_diff, type)
     self:UpdateWhilePaused(false)
 end)
 
-function HiDamageWidget:SetTarget(target, height, offset)
-    -- Keep the launch height and bar offset independent of later animation frames.
+function HiDamageWidget:SetTarget(target, height)
+    -- Keep the launch height independent of later animation frames.
     self.topHeight = height
-    self.offset = offset
     HiBaseWidget.SetTarget(self, target)
 end
 

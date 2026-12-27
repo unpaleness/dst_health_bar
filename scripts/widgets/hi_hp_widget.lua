@@ -183,42 +183,29 @@ local function GetVisibleMount(guid)
     end
 end
 
-local function GetBarOffset(widgetScale, barHeight, mount)
-    local gap = ABOVE_GAP * widgetScale
-    local y = gap + barHeight * 0.5
+function HiHpWidget:GetOffset(mount)
+    local gap = ABOVE_GAP * self.widgetScale
+    local y = gap + self.hpBarSizeY * 0.5
     if mount then
         y = y + mount.hpBarSizeY + mount.textSize + gap
     end
     return Vector3(0, y, 0)
 end
 
-function HiHpWidget:GetOffset(mount)
-    return GetBarOffset(self.widgetScale, self.hpBarSizeY, mount)
-end
-
 function HiHpWidget.GetDamageOrigin(inst)
-    local widget = inst._hiHpWidget
     local target = inst
-    local anchor = widget
+    local anchor = inst._hiHpWidget
     local riderGuid = inst._hiCurrentRiderGuidReplicated:value()
     if riderGuid ~= 0 then
         local riderTarget, rider = GetRider(inst, riderGuid)
         target = riderTarget or inst
-        anchor = rider or widget
+        anchor = rider or anchor
     end
 
     -- Reuse the last smoothed height without advancing the filter on a hit.
     local height = anchor and anchor.heightTarget == target and anchor.topHeight
     height = height or HiBaseWidget.GetVisualHeight(target)
-    local mount = GetVisibleMount(inst._hiServerGuidReplicated:value())
-    if widget then
-        return target, height, widget:GetOffset(mount)
-    end
-
-    -- The health event can precede widget creation, including on a lethal hit.
-    local scale = HI_SETTINGS:GetWidgetScale()
-    local _, barHeight = GetScaledValues(inst._hiMaxHealth, scale)
-    return target, height, GetBarOffset(scale, barHeight, mount)
+    return target, (height or 0) * 0.5
 end
 
 function HiHpWidget:PositionBars(mount)
