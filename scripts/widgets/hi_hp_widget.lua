@@ -1,5 +1,6 @@
 local Text = require "widgets/text"
 local HiBaseWidget = require "widgets/hi_base_widget"
+local HiDefenseWidget = require "widgets/hi_defense_widget"
 local NineSlice = require "widgets/nineslice"
 
 local HP_SIZE_X = 150
@@ -276,8 +277,39 @@ function HiHpWidget:SetTarget(target)
     self.isBoss = target:HasTag("epic")
     self.isStructure = target:HasTag("structure")
     self.isWallOrBoat = target:HasTag("boat") or target:HasTag("boatbumper") or target:HasTag("wall")
+    self.defensesDirty = true
+    self.inst:ListenForEvent("hiOnDefensesDirty", function()
+        self.defensesDirty = true
+    end, target)
     self._base.SetTarget(self, target)
     self:UpdateState()
+end
+
+function HiHpWidget:LayoutDefenses()
+    if self.defenses then
+        local textWidth = self.text:GetRegionSize()
+        local width = math.max(self.hpBarSizeX, textWidth)
+        local height = self.hpBarSizeY + self.textSize + ABOVE_GAP * self.widgetScale
+        self.defenses:Layout(width, self.textSize, height, self.widgetScale)
+    end
+end
+
+function HiHpWidget:UpdateDefenses()
+    self.defensesDirty = false
+    local snapshot = self.target._hiDefensesReplicated:value()
+    if not snapshot or snapshot == "" then
+        if self.defenses then
+            self.defenses:Kill()
+            self.defenses = nil
+        end
+        return
+    end
+    if not self.defenses then
+        self.defenses = self:AddChild(HiDefenseWidget())
+    end
+    self.defenses:SetValues(snapshot)
+    self:LayoutDefenses()
+    self.defenses:SetFadeAlpha(self.fadeOpacity * HI_SETTINGS:GetHealthBarOpacity())
 end
 
 function HiHpWidget:InitRemoving()
@@ -329,6 +361,7 @@ function HiHpWidget:UpdateHp(hp, maxHp, force)
     local hpBarFillerSizeX = math.max((self.hpBarSizeX - BOX_INNER_PADDING) * hp / maxHp, 0)
     self.box:SetPosition((BOX_INNER_PADDING - self.hpBarSizeX + hpBarFillerSizeX) * 0.5, 0, 0)
     self.box:SetSize(hpBarFillerSizeX, self.hpBarSizeY - BOX_INNER_PADDING)
+    self:LayoutDefenses()
 end
 
 function HiHpWidget:UpdateState()
@@ -345,6 +378,9 @@ function HiHpWidget:UpdateOpacity()
     self:SetImageTint(HI_SETTINGS:GetColour(self.state))
     self.boxBg:SetFadeAlpha(self.fadeOpacity * HI_SETTINGS:GetHealthBarOpacity())
     self.text:SetFadeAlpha(self.fadeOpacity * HI_SETTINGS:GetHealthNumberOpacity())
+    if self.defenses then
+        self.defenses:SetFadeAlpha(self.fadeOpacity * HI_SETTINGS:GetHealthBarOpacity())
+    end
 end
 
 function HiHpWidget:ApplySettings()
@@ -422,6 +458,9 @@ function HiHpWidget:OnUpdate(dt)
     end
     local wasVisible = self.fadeOpacity > 0
     local isToVisible = self:ShouldShow()
+    if isToVisible and self.defensesDirty then
+        self:UpdateDefenses()
+    end
     if isToVisible and self.fadeOpacity < 1 then
         self.fadeOpacity = math.clamp(self.fadeOpacity + dt / self.fadeAnimationTime, 0, 1)
         self:UpdateOpacity()

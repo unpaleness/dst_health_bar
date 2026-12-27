@@ -7,6 +7,8 @@ if not GLOBAL.TheNet:IsDedicated() then
         Asset("ATLAS", "images/hp_bg.xml"),
         Asset("IMAGE", "images/hp_white.tex"),
         Asset("ATLAS", "images/hp_white.xml"),
+        Asset("IMAGE", "images/hi_defense.tex"),
+        Asset("ATLAS", "images/hi_defense.xml"),
     }
 
     HiHpWidget = require "widgets/hi_hp_widget"
@@ -386,6 +388,7 @@ local function InitPrefab(inst)
     inst._hiIsBeingDomesticatedReplicated = GLOBAL.net_bool(inst.GUID, "_hiIsBeingDomesticatedReplicated", "hiOnIsBeingDomesticatedDirty")
     inst._hiIsGhostReplicated = GLOBAL.net_bool(inst.GUID, "_hiIsGhostReplicated", "hiOnIsGhostDirty")
     inst._hiIsGhostReplicated:set(inst:HasTag("playerghost"))
+    inst._hiDefensesReplicated = GLOBAL.net_string(inst.GUID, "_hiDefensesReplicated", "hiOnDefensesDirty")
     -- this is a packed value+string data about damage replicated to client
     -- inst._hiCombinedDamageString = GLOBAL.net_string(inst.GUID, "_hiCombinedDamageString_replicated", "hiOnCombinedDamageStringDirty")
     if GLOBAL.TheWorld.ismastersim then
@@ -447,6 +450,13 @@ AddComponentPostInit("domesticatable", function(self, inst)
     if GLOBAL.TheWorld.ismastersim then
         InitPrefab(inst)
         inst._hiIsBeingDomesticatedReplicated:set(self.domestication > 0)
+    end
+end)
+
+AddSimPostInit(function()
+    if GLOBAL.TheWorld.ismastersim then
+        local Defense = require "hi_defense"
+        GLOBAL.TheWorld:DoPeriodicTask(0.5, Defense.RefreshNearby, 0)
     end
 end)
 
