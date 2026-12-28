@@ -6,7 +6,7 @@ local HP_SIZE_X = 150
 local HP_SIZE_Y = 20
 local BOX_BG_PADDING = 6
 local BOX_INNER_PADDING = 6
-local BOX_BG_MIN_SIZE = 6
+local MIN_BAR_SIZE = math.max(BOX_BG_PADDING, BOX_INNER_PADDING) + 1
 local ABOVE_GAP = 8
 
 local STATE_NEUTRAL = 1
@@ -63,11 +63,6 @@ end
 
 local HiHpWidget = Class(HiBaseWidget, function(self, hp, maxHp)
     HiBaseWidget._ctor(self, "HiHpWidget")
-    self.hpBarSizeX = HP_SIZE_X
-    self.hpBarSizeY = HP_SIZE_Y
-    self.textSize = FONT_SIZE_MAX
-    self.hp = 0
-    self.maxHp = 0
     self.state = STATE_NEUTRAL
     self.isBoss = false
     self.isStructure = false
@@ -85,24 +80,14 @@ local HiHpWidget = Class(HiBaseWidget, function(self, hp, maxHp)
     self.fadeOpacity = 0
     --
     -- settings
-    self.hideHpTimeout = 0
-    self.fadeAnimationTime = 0
-    self.widgetScale = 1
     self.isVisibleBySettings = true
-    self.showOnlyInCombat = false
-    self.showPlayersOutOfCombat = false
-    self.showAlliesOutOfCombat = false
-    self.showOnMouseOver = false
+    self:ReadSettings()
     --
     self.boxBg = self:AddChild(NineSlice("images/hp_bg.xml"))
-    self.boxBg:SetSize(self.hpBarSizeX - BOX_BG_PADDING, self.hpBarSizeY - BOX_BG_PADDING)
     self.box = self:AddChild(NineSlice("images/hp_white.xml"))
-    self.box:SetSize(self.hpBarSizeX - BOX_INNER_PADDING, self.hpBarSizeY - BOX_INNER_PADDING)
-    self.text = self:AddChild(Text(BODYTEXTFONT, self.textSize, math.floor(hp), { 1, 1, 1, 1 }))
-    self:UpdateTextPosition()
-    self:ApplySettings()
+    self.text = self:AddChild(Text(BODYTEXTFONT, FONT_SIZE_MAX, "", { 1, 1, 1, 1 }))
+    self:UpdateOpacity()
     self:UpdateHp(hp, maxHp)
-    self:UpdateWhilePaused(false)
 end)
 
 local function GetScaledValues(value, widgetScale)
@@ -114,8 +99,8 @@ local function GetScaledValues(value, widgetScale)
     -- local clamped_value = math.min(cap_max, math.max(math.abs(value), cap_min))
     local clamped_value = math.clamp(math.abs(value), cap_min, cap_max)
     local scale = math.log(clamped_value) / math.log(cap_max) * (result_max - result_min) + result_min
-    local scale_x = widgetScale * math.max(math.floor(HP_SIZE_X * scale), BOX_BG_MIN_SIZE)
-    local scale_y = widgetScale * math.max(math.floor(HP_SIZE_Y * scale), BOX_BG_MIN_SIZE)
+    local scale_x = math.max(widgetScale * math.floor(HP_SIZE_X * scale), MIN_BAR_SIZE)
+    local scale_y = math.max(widgetScale * math.floor(HP_SIZE_Y * scale), MIN_BAR_SIZE)
     local scale_font = widgetScale * math.max(math.floor(FONT_SIZE_MAX * scale), FONT_SIZE_MIN)
     return scale_x, scale_y, scale_font
 end
@@ -125,7 +110,9 @@ function HiHpWidget:HasShowHpAction()
 end
 
 function HiHpWidget:ResetHeight()
-    self:SetAnchor(nil, self.targetLastPosition, nil)
+    self:SetAnchor(nil, nil, nil)
+    self.hasPosition = false
+    self:Hide()
 end
 
 function HiHpWidget:SetRiderGuid(guid)
@@ -192,20 +179,12 @@ function HiHpWidget:GetOffset(mount)
     return Vector3(0, y, 0)
 end
 
-function HiHpWidget.GetDamageOrigin(inst)
-    local target = inst
-    local anchor = inst._hiHpWidget
-    local riderGuid = inst._hiCurrentRiderGuidReplicated:value()
-    if riderGuid ~= 0 then
-        local riderTarget, rider = GetRider(inst, riderGuid)
-        target = riderTarget or inst
-        anchor = rider or anchor
+function HiHpWidget:SetBarPosition(pos)
+    self:SetPosition(pos)
+    self.hasPosition = true
+    if self.fadeOpacity > 0 and not self.shown then
+        self:Show()
     end
-
-    -- Reuse the last smoothed height without advancing the filter on a hit.
-    local height = anchor and anchor.heightTarget == target and anchor.topHeight
-    height = height or HiBaseWidget.GetVisualHeight(target)
-    return target, (height or 0) * 0.5
 end
 
 function HiHpWidget:PositionBars(mount)
@@ -215,10 +194,10 @@ function HiHpWidget:PositionBars(mount)
     end
     if mount and not self.isToRemove then
         mount:SetAnchor(self.heightTarget, self.targetLastPosition, self.topHeight)
-        mount:SetPosition(pos + mount:GetOffset())
+        mount:SetBarPosition(pos + mount:GetOffset())
     end
     if self.fadeOpacity > 0 then
-        self:SetPosition(pos + self:GetOffset(mount))
+        self:SetBarPosition(pos + self:GetOffset(mount))
     end
 end
 
@@ -258,6 +237,7 @@ end
 
 function HiHpWidget:SetTarget(target)
     self.serverGuid = target._hiServerGuidReplicated:value()
+    self.isInInventory = target._hiIsInInventoryReplicated:value()
     self:SetRiderGuid(target._hiCurrentRiderGuidReplicated:value())
     self:ResetHeight()
     self.isBoss = target:HasTag("epic")
@@ -268,6 +248,7 @@ function HiHpWidget:SetTarget(target)
 end
 
 function HiHpWidget:InitRemoving()
+    self.isHovered = false
     self.isToRemove = true
 end
 
@@ -277,12 +258,12 @@ end
 
 function HiHpWidget:Kill()
     self:SetRiderGuid(0)
-    if self.target ~= nil then
+    if self.target and self.target._hiHpWidget == self then
         self.target._hiHpWidget = nil
+    end
+    if HI_SETTINGS.cached_hp_widgets[self.serverGuid] == self then
         HI_SETTINGS.cached_hp_widgets[self.serverGuid] = nil
         HI_SETTINGS.cached_hp_widgets_num = HI_SETTINGS.cached_hp_widgets_num - 1
-    else
-        print("HiHpWidget:Kill: invalid target, cannot cleanup")
     end
     self.boxBg:Kill()
     self.box:Kill()
@@ -290,17 +271,21 @@ function HiHpWidget:Kill()
     self._base.Kill(self)
 end
 
+local function FormatHp(value)
+    return tostring(value > 0 and math.max(1, math.floor(value)) or 0)
+end
+
 function HiHpWidget:UpdateHp(hp, maxHp, force)
     if hp ~= self.hp or maxHp ~= self.maxHp or force then
         -- Don't update this if it is health initialization
-        if self.maxHp ~= 0 then
+        if self.maxHp and self.maxHp > 0 then
             self.LastShowHpActionTs = GetTime()
         end
         self.hp = hp
         self.maxHp = maxHp
-        local resultString = tostring(math.floor(self.hp))
+        local resultString = FormatHp(hp)
         if HI_SETTINGS:GetOtherOption(SHOW_MAX_HP) then
-            resultString = resultString .. "/" .. tostring(math.floor(self.maxHp))
+            resultString = resultString .. "/" .. FormatHp(maxHp)
         end
         self.text:SetString(resultString)
     end
@@ -313,7 +298,13 @@ function HiHpWidget:UpdateHp(hp, maxHp, force)
         self.text:SetSize(self.textSize)
         self:UpdateTextPosition()
     end
-    local hpBarFillerSizeX = math.max((self.hpBarSizeX - BOX_INNER_PADDING) * hp / maxHp, 0)
+    local fraction = maxHp > 0 and math.clamp(hp / maxHp, 0, 1) or 0
+    if fraction == 0 then
+        self.box:Hide()
+        return
+    end
+    self.box:Show()
+    local hpBarFillerSizeX = (self.hpBarSizeX - BOX_INNER_PADDING) * fraction
     self.box:SetPosition((BOX_INNER_PADDING - self.hpBarSizeX + hpBarFillerSizeX) * 0.5, 0, 0)
     self.box:SetSize(hpBarFillerSizeX, self.hpBarSizeY - BOX_INNER_PADDING)
 end
@@ -334,7 +325,7 @@ function HiHpWidget:UpdateOpacity()
     self.text:SetFadeAlpha(self.fadeOpacity * HI_SETTINGS:GetHealthNumberOpacity())
 end
 
-function HiHpWidget:ApplySettings()
+function HiHpWidget:ReadSettings()
     self.showOnlyInCombat = HI_SETTINGS:GetOtherOption(SHOW_ONLY_IN_COMBAT)
     self.showPlayersOutOfCombat = HI_SETTINGS:GetOtherOption(SHOW_PLAYERS_OUT_OF_COMBAT)
     self.showAlliesOutOfCombat = HI_SETTINGS:GetOtherOption(SHOW_ALLIES_OUT_OF_COMBAT)
@@ -342,6 +333,10 @@ function HiHpWidget:ApplySettings()
     self.hideHpTimeout = HI_SETTINGS:GetHideOutOfCombatTime()
     self.fadeAnimationTime = HI_SETTINGS:GetFadeAnimationTime()
     self.widgetScale = HI_SETTINGS:GetWidgetScale()
+end
+
+function HiHpWidget:ApplySettings()
+    self:ReadSettings()
     self:UpdateOpacity()
     self:UpdateState()
     self:UpdateHp(self.hp, self.maxHp, true)
@@ -430,7 +425,8 @@ function HiHpWidget:OnUpdate(dt)
         return
     end
 
-    if self.fadeOpacity > 0 then
+    -- The rider may have positioned this mount before the mount's own update.
+    if self.fadeOpacity > 0 and self.hasPosition and not self.shown then
         self:Show()
     end
 end

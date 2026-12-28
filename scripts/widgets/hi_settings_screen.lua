@@ -166,9 +166,13 @@ local HiSettingsScreen = Class(Screen, function(self)
 end)
 
 function HiSettingsScreen:Close()
-    HI_SETTINGS:Save()
-    TheFrontEnd:PopScreen()
+    TheFrontEnd:PopScreen(self)
+end
+
+function HiSettingsScreen:OnDestroy()
     SetAutopaused(false)
+    HI_SETTINGS:Save()
+    HiSettingsScreen._base.OnDestroy(self)
 end
 
 function HiSettingsScreen:AddOpacitySpinners(column)
@@ -179,10 +183,10 @@ function HiSettingsScreen:AddOpacitySpinners(column)
 
     for i, v in ipairs(OPACITY_SPINNERS_DATA) do
         local spinner = self:AddChild(TEMPLATES.LabelSpinner(HI_LOC:Get(v.locKey), OPACITY_OPTIONS, 400, 150, nil, nil, nil, FONT_SIZE, -75))
+        spinner.spinner:SetSelected(HI_SETTINGS:GetOpacity(v.index))
         spinner.spinner:SetOnChangedFn(function(selected, old)
             HI_SETTINGS:SetOpacity(v.index, selected)
         end)
-        spinner.spinner:SetSelected(HI_SETTINGS:GetOpacity(v.index))
         self:RegisterElement(spinner, column, Vector3(offset_x, v.offset_y, 0))
     end
 end
@@ -195,11 +199,11 @@ function HiSettingsScreen:AddColourSpinners(column)
 
     for i, v in ipairs(COLOUR_SPINNERS_DATA) do
         local spinner = self:AddChild(TEMPLATES.LabelSpinner(HI_LOC:Get(v.locKey), MakeColourOptions(), 400, 150, nil, nil, nil, FONT_SIZE, -75))
+        spinner.spinner:SetSelected(HI_SETTINGS:GetColourIndex(v.index))
         spinner.spinner:SetOnChangedFn(function(selected, old)
             HI_SETTINGS:SetColourIndex(v.index, selected)
             spinner.spinner:SetTextColour(HI_SETTINGS:GetColour(v.index))
         end)
-        spinner.spinner:SetSelected(HI_SETTINGS:GetColourIndex(v.index))
         spinner.spinner:SetTextColour(HI_SETTINGS:GetColour(v.index))
         self:RegisterElement(spinner, column, Vector3(offset_x, v.offset_y, 0))
     end
@@ -241,30 +245,30 @@ end
 
 function HiSettingsScreen:AddFadeAnimationTimeSpinner(column)
     local spinner = self:AddChild(TEMPLATES.LabelSpinner(HI_LOC:Get("hiSpinnerOtherFadeAnim"), FADE_ANIMATION_TIME_DATA, 400, 150, nil, nil, nil, FONT_SIZE, -75))
+    spinner.spinner:SetSelected(HI_SETTINGS:GetFadeAnimationTime())
     spinner.spinner:SetOnChangedFn(function(selected, old)
         HI_SETTINGS:SetFadeAnimationTime(selected)
     end)
-    spinner.spinner:SetSelected(HI_SETTINGS:GetFadeAnimationTime())
     local offset_x = COLUMN_WIDTH * (column - 1 - (COLUMNS_NUM - 1) / 2)
     self:RegisterElement(spinner, column, Vector3(offset_x, PADDING_VERTICAL_SMALL, 0))
 end
 
 function HiSettingsScreen:AddHideOutOfCombatTimeSpinner(column)
     local spinner = self:AddChild(TEMPLATES.LabelSpinner(HI_LOC:Get("hiSpinnerOtherHideHpOutOfCombat"), HIDE_OUT_OF_COMBAT_TIME_DATA, 400, 150, nil, nil, nil, FONT_SIZE, -75))
+    spinner.spinner:SetSelected(HI_SETTINGS:GetHideOutOfCombatTime())
     spinner.spinner:SetOnChangedFn(function(selected, old)
         HI_SETTINGS:SetHideOutOfCombatTime(selected)
     end)
-    spinner.spinner:SetSelected(HI_SETTINGS:GetHideOutOfCombatTime())
     local offset_x = COLUMN_WIDTH * (column - 1 - (COLUMNS_NUM - 1) / 2)
     self:RegisterElement(spinner, column, Vector3(offset_x, PADDING_VERTICAL_SMALL, 0))
 end
 
 function HiSettingsScreen:AddWidgetScaleSpinner(column)
     local spinner = self:AddChild(TEMPLATES.LabelSpinner(HI_LOC:Get("hiSpinnerOtherScale"), WIDGET_SCALE_DATA, 400, 150, nil, nil, nil, FONT_SIZE, -75))
+    spinner.spinner:SetSelected(HI_SETTINGS:GetWidgetScale())
     spinner.spinner:SetOnChangedFn(function(selected, old)
         HI_SETTINGS:SetWidgetScale(selected)
     end)
-    spinner.spinner:SetSelected(HI_SETTINGS:GetWidgetScale())
     local offset_x = COLUMN_WIDTH * (column - 1 - (COLUMNS_NUM - 1) / 2)
     self:RegisterElement(spinner, column, Vector3(offset_x, PADDING_VERTICAL_SMALL, 0))
 end
@@ -303,6 +307,7 @@ function HiSettingsScreen:OnControl(control, down)
     end
     if not down and control == CONTROL_CANCEL then
         self:Close()
+        return true
     end
 end
 

@@ -9,6 +9,7 @@ local HiBaseWidget = Class(Widget, function(self)
     self.topHeight = nil
     self.offset = Vector3(0, 0, 0)
 
+    self:Hide()
     self:SetClickable(false)
     self:UpdateWhilePaused(false)
     self:StartUpdating()
@@ -32,29 +33,40 @@ local function CheckTransformScale()
     return y1 ~= nil and y2 ~= nil and y1 < 0 and y2 < y1 * 1.5
 end
 
-function HiBaseWidget.GetVisualHeight(target)
+function HiBaseWidget.GetVisualBounds(target)
     local anim = target.AnimState
     if anim == nil or anim.GetVisualBB == nil then
         return nil
     end
-    -- Animation Y points down. The top is relative to the origin, which
-    -- can be well below the bottom of the sprite for flying creatures.
-    local _, minY, _, maxY = anim:GetVisualBB()
-    if not (minY and maxY and minY < maxY and minY < 0 and maxY < math.huge) then
+    local x1, y1, x2, y2 = anim:GetVisualBB()
+    if not (x1 and y1 and x2 and y2) then
         return nil
     end
-    local height = -minY
-    local _, scaleY = target.Transform:GetScale()
-    if scaleY ~= 1 and scaleY ~= nil then
+    local scaleX, scaleY = target.Transform:GetScale()
+    if scaleX ~= 1 or scaleY ~= 1 then
         if boundsIncludeTransform == nil then
             boundsIncludeTransform = CheckTransformScale()
         end
         if not boundsIncludeTransform then
-            height = height * math.abs(scaleY)
+            scaleX, scaleY = scaleX or 1, math.abs(scaleY or 1)
+            x1, x2 = x1 * scaleX, x2 * scaleX
+            y1, y2 = y1 * scaleY, y2 * scaleY
+            if scaleX < 0 then
+                x1, x2 = x2, x1
+            end
         end
     end
-    if height > 0 and height < math.huge then
-        return height
+    if -math.huge < x1 and x1 < x2 and x2 < math.huge
+        and -math.huge < y1 and y1 < y2 and y2 < math.huge then
+        return x1, y1, x2, y2
+    end
+end
+
+function HiBaseWidget.GetVisualHeight(target)
+    -- Animation Y points down. A flying sprite can be entirely above its origin.
+    local _, minY = HiBaseWidget.GetVisualBounds(target)
+    if minY and minY < 0 then
+        return -minY
     end
 end
 
@@ -72,7 +84,9 @@ function HiBaseWidget:GetPosition()
         return nil
     end
     local x, y = TheSim:GetScreenPos(anchor:Get())
-    return Vector3(x, y, 0)
+    if x and y and math.abs(x) < math.huge and math.abs(y) < math.huge then
+        return Vector3(x, y, 0)
+    end
 end
 
 function HiBaseWidget:GetOffset()
@@ -91,6 +105,9 @@ function HiBaseWidget:OnUpdate(dt)
     local pos = self:GetPosition()
     if pos ~= nil then
         self:SetPosition(pos + self:GetOffset())
+        if not self.shown then
+            self:Show()
+        end
     end
 end
 

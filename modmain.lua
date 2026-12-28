@@ -19,38 +19,47 @@ end
 
 -- Client methods
 
-local function HiClientTryCreateHpWidget(inst)
-    -- print("HiClientTryCreateHpWidget", inst, inst._hiServerGuidReplicated:value())
-    local serverGuid = inst._hiServerGuidReplicated:value()
-    if GLOBAL.TheNet:IsDedicated() or GLOBAL.ThePlayer == nil then
-        -- print("HiClientTryCreateHpWidget", inst, serverGuid, "is dedic or player is invalid")
+local function GetOverlayRoot()
+    local player = GLOBAL.ThePlayer
+    return player and player.HUD and player.HUD.overlayroot
+end
+
+local function IsActiveTarget(inst)
+    -- A mounted beefalo enters limbo on the host but still needs its HP widget.
+    return inst:IsValid() and not inst:IsAsleep()
+        and (not inst:HasTag("INLIMBO") or inst._hiCurrentRiderGuidReplicated:value() ~= 0)
+end
+
+local function HiClientTryCreateHpWidget(inst, reactivate)
+    local root = GetOverlayRoot()
+    if not root or inst._hiCurrentHealth <= 0 or inst._hiMaxHealth <= 0 or not IsActiveTarget(inst) then
         return nil
     end
+
     local widget = inst._hiHpWidget
-    if widget ~= nil then
-        -- print("HiClientTryCreateHpWidget", inst, serverGuid, "widget exists, return it")
+    if widget and widget.parent ~= root then
+        widget:Kill()
+        widget = nil
+    end
+    local settings = GLOBAL.HI_SETTINGS
+    local serverGuid = inst._hiServerGuidReplicated:value()
+    if widget then
+        if reactivate and settings.cached_hp_widgets[serverGuid] == widget then
+            widget:CancelRemoving()
+            widget:SetRiderGuid(inst._hiCurrentRiderGuidReplicated:value())
+            widget.isInInventory = inst._hiIsInInventoryReplicated:value()
+            widget:UpdateState()
+        end
         return widget
     end
-	if inst:IsAsleep() then
-        -- print("HiClientTryCreateHpWidget", inst, serverGuid, "entity is asleep")
-		return nil
-	end
-    if inst._hiCurrentHealth <= 0 or inst._hiMaxHealth <= 0 then
-        -- print("HiClientTryCreateHpWidget", inst, serverGuid, "client hp is not initialized yet")
-        return nil
-    end
-    local riderGuid = inst._hiCurrentRiderGuidReplicated:value()
-    if inst:HasTag("INLIMBO") and (riderGuid == nil or riderGuid == 0) then
-        -- print("HiClientTryCreateHpWidget", inst, serverGuid, "is in limbo and doesn't have rider")
-        return nil
-    end
-    widget = GLOBAL.ThePlayer.HUD.overlayroot:AddChild(HiHpWidget(inst._hiCurrentHealth, inst._hiMaxHealth))
+
+    widget = root:AddChild(HiHpWidget(inst._hiCurrentHealth, inst._hiMaxHealth))
     widget:SetTarget(inst)
     inst._hiHpWidget = widget
-    GLOBAL.HI_SETTINGS.cached_hp_widgets[serverGuid] = widget
-    GLOBAL.HI_SETTINGS.cached_hp_widgets_num = GLOBAL.HI_SETTINGS.cached_hp_widgets_num + 1
-    -- print("HiClientTryCreateHpWidget", inst, ", cached widgets: ", GLOBAL.HI_SETTINGS.cached_hp_widgets_num)
-    -- print("HiClientTryCreateHpWidget", inst, serverGuid, "everything's good, return newly created widget")
+    if not settings.cached_hp_widgets[serverGuid] then
+        settings.cached_hp_widgets_num = settings.cached_hp_widgets_num + 1
+    end
+    settings.cached_hp_widgets[serverGuid] = widget
     return widget
 end
 
@@ -69,40 +78,52 @@ local function HiClientTryRemoveHpWidget(inst)
     -- print("HiClientTryRemoveHpWidget", inst, ", cached widgets: ", GLOBAL.HI_SETTINGS.cached_hp_widgets_num)
 end
 
-local function HiClientTryUpdateHpWidgetHp(inst)
-    local widget = inst._hiHpWidget
-    if widget == nil then
-        return
+local function HiClientTrySpawnDamageWidget(inst, delta)
+    local root = GetOverlayRoot()
+    if root and GLOBAL.CanEntitySeeTarget(GLOBAL.ThePlayer, inst) then
+        local widget = root:AddChild(HiDamageWidget(delta))
+        widget:SetTarget(inst)
     end
-    widget:UpdateHp(inst._hiCurrentHealth, inst._hiMaxHealth)
 end
 
-local function HiClientTrySpawnDamageWidget(inst)
-    if GLOBAL.TheNet:IsDedicated() or GLOBAL.ThePlayer == nil or inst._hiCurrentHealth <= 0 or not GLOBAL.CanEntitySeeTarget(GLOBAL.ThePlayer, inst) then
-        -- print("HiClientTrySpawnDamageWidget cannot spawn damage indicator for", inst)
-        return
+local function HiClientSyncHealth(inst, showDelta)
+    local hp = inst._hiCurrentHealthReplicated:value()
+    local maxHp = inst._hiMaxHealthReplicated:value()
+    if showDelta and inst._hiCurrentHealth > 0 and hp ~= inst._hiCurrentHealth then
+        HiClientTrySpawnDamageWidget(inst, hp - inst._hiCurrentHealth)
     end
-    local damage_widget = GLOBAL.ThePlayer.HUD.overlayroot:AddChild(HiDamageWidget(inst._hiCurrentHealthReplicated:value() - inst._hiCurrentHealth))
-    damage_widget:SetTarget(HiHpWidget.GetDamageOrigin(inst))
+    inst._hiCurrentHealth = hp
+    inst._hiMaxHealth = maxHp
+
+    local widget = inst._hiHpWidget
+    if widget and (widget.hp ~= hp or widget.maxHp ~= maxHp) then
+        widget:UpdateHp(hp, maxHp)
+    end
+    if hp <= 0 or maxHp <= 0 then
+        HiClientTryRemoveHpWidget(inst)
+    elseif not widget or widget.isToRemove or not showDelta then
+        HiClientTryCreateHpWidget(inst, true)
+    end
 end
 
 local function HiClientOnHealthDirty(inst)
-    local healthValue = inst._hiCurrentHealthReplicated:value()
-    local maxHealthValue = inst._hiMaxHealthReplicated:value()
-    local healthValueClient = inst._hiCurrentHealth
-	local maxHealthValueClient = inst._hiMaxHealth
-    -- print("HiClientOnHealthDirty:", inst, ":", healthValueClient, " -> ", healthValue, " / ", maxHealthValueClient, " -> ", maxHealthValue)
-	if inst._hiCurrentHealth ~= 0 and healthValue ~= healthValueClient then
-    	HiClientTrySpawnDamageWidget(inst)
-	end
-    inst._hiCurrentHealth = healthValue
-	inst._hiMaxHealth = maxHealthValue
-    if healthValue > 0 and maxHealthValue > 0 then
-        HiClientTryCreateHpWidget(inst)
+    HiClientSyncHealth(inst, true)
+end
+
+local function HiClientOnPlayerActivated(_, player)
+    if player ~= GLOBAL.ThePlayer or not GetOverlayRoot() then
+        return
     end
-    HiClientTryUpdateHpWidgetHp(inst)
-    if healthValue <= 0  or maxHealthValue <= 0 then
-        HiClientTryRemoveHpWidget(inst)
+    -- Widget creation adds entities to Ents, so finish iterating before creating any.
+    local targets = {}
+    for _, inst in GLOBAL.pairs(GLOBAL.Ents) do
+        if inst._hiInitializedLocal and IsActiveTarget(inst)
+            and inst._hiCurrentHealthReplicated:value() > 0 and inst._hiMaxHealthReplicated:value() > 0 then
+            targets[#targets + 1] = inst
+        end
+    end
+    for _, inst in GLOBAL.ipairs(targets) do
+        HiClientSyncHealth(inst, false)
     end
 end
 
@@ -131,7 +152,7 @@ local function HiClientOnEntityActive(inst)
     if inst == nil or not inst:IsValid() then
         return
     end
-	HiClientOnHealthDirty(inst)
+    HiClientSyncHealth(inst, false)
 end
 
 local function HiClientOnEntityPassive(inst)
@@ -143,11 +164,8 @@ local function HiClientOnEntityPassive(inst)
 end
 
 local function HiClientOnCurrentRiderGuidDirty(inst)
-    -- A mounted beefalo enters limbo on the host but still needs its HP widget.
-    local widgetRideable = HiClientTryCreateHpWidget(inst)
-    if widgetRideable ~= nil then
-        widgetRideable:CancelRemoving()
-        widgetRideable:SetRiderGuid(inst._hiCurrentRiderGuidReplicated:value())
+    if not HiClientTryCreateHpWidget(inst, true) then
+        HiClientTryRemoveHpWidget(inst)
     end
 end
 
@@ -188,8 +206,9 @@ local function HiClientOnWake(inst)
 end
 
 local function HiClientOnEnterLimbo(inst)
-    -- print("HiClientOnEnterLimbo", inst)
-    HiClientOnEntityPassive(inst)
+    if inst._hiCurrentRiderGuidReplicated:value() == 0 then
+        HiClientOnEntityPassive(inst)
+    end
 end
 
 local function HiClientOnSleep(inst)
@@ -211,17 +230,17 @@ local function HiClientOnMouseOver(inst)
 end
 
 local function HiClientOnMouseOut(inst)
-    -- print("HiClientOnMouseOut", inst)
-    local widget = HiClientTryCreateHpWidget(inst)
-    if widget ~= nil then
-        widget.isHovered = false
+    -- Mouseout may arrive after the target has already entered limbo.
+    if inst._hiHpWidget then
+        inst._hiHpWidget.isHovered = false
     end
 end
 
 local function HiOnIsInInventoryDirty(inst)
-    local widget = HiClientTryCreateHpWidget(inst)
-    if widget ~= nil then
-        widget.isInInventory = inst._hiIsInInventoryReplicated:value()
+    if not inst._hiIsInInventoryReplicated:value() then
+        HiClientTryCreateHpWidget(inst, true)
+    elseif inst._hiHpWidget then
+        inst._hiHpWidget.isInInventory = true
     end
 end
 
@@ -396,6 +415,7 @@ local function InitPrefab(inst)
         -- inst:ListenForEvent("attacked", HiServerOnAttacked)
         inst:ListenForEvent("riderchanged", HiServerOnRiderChange)
         inst:ListenForEvent("onputininventory", HiServerOnInInventoryChange)
+        inst:ListenForEvent("exitlimbo", HiServerOnInInventoryChange)
         inst:ListenForEvent("ondropped", HiServerOnInInventoryChange)
         inst:ListenForEvent("domesticationdelta", HiServerOnDomesticationChange)
         inst:ListenForEvent("ms_becameghost", HiServerOnChangeGhost)
@@ -458,18 +478,30 @@ end)
 
 if not GLOBAL.TheNet:IsDedicated() then
     local HiSettingsScreen = require "widgets/hi_settings_screen"
-	AddSimPostInit(function()
-        AddClassPostConstruct("screens/redux/pausescreen", function(self)
-            self.menu:AddItem(GLOBAL.HI_LOC:Get("hiButtonSettings"), function()
-                GLOBAL.HI_SETTINGS:Load()
+
+    local function AddSettingsButton(screen, ...)
+        local menu = screen.menu
+        if menu and not menu._hiSettingsAdded then
+            menu:AddItem(GLOBAL.HI_LOC:Get("hiButtonSettings"), function()
                 local settingsScreen = HiSettingsScreen()
-                self:unpause()
+                screen:unpause()
                 GLOBAL.ThePlayer.HUD:OpenScreenUnderPause(settingsScreen)
             end)
-            local buttonH = 50 -- magic number from screens/redux/pausescreen.lua
-	        local yPos = (buttonH * (#self.menu.items - 1) / 2)
-            self.menu:SetPosition(0, yPos, 0)
-            self.menu.items[#self.menu.items]:SetScale(.7)
+            menu._hiSettingsAdded = true
+            menu:SetPosition(0, -menu.offset * (#menu.items - 1) / 2, 0)
+            menu.items[#menu.items]:SetScale(.7)
+        end
+        return ...
+    end
+
+    AddSimPostInit(function()
+        GLOBAL.TheWorld:ListenForEvent("playeractivated", HiClientOnPlayerActivated)
+        AddClassPostConstruct("screens/redux/pausescreen", function(self)
+            AddSettingsButton(self)
+            local buildMenu = self.BuildMenu
+            self.BuildMenu = function(screen, ...)
+                return AddSettingsButton(screen, buildMenu(screen, ...))
+            end
         end)
-	end)
+    end)
 end
