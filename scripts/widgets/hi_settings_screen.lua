@@ -5,7 +5,6 @@ local TEMPLATES = require "widgets/redux/templates"
 local PADDING_VERTICAL_BIG = 75
 local PADDING_VERTICAL_SMALL = 50
 local PADDING_HORIZONTAL_CHECKBOXES = -150
-local HEIGHT = 600
 local COLUMN_WIDTH = 400
 local COLUMNS_NUM = 3
 
@@ -107,14 +106,14 @@ local HiSettingsScreen = Class(Screen, function(self)
     local column1_y = self.size_y
 
     self.size_y = 0
-    self:AddVisibilityCheckboxes(2)
+    self:AddCheckboxGroup(2, "hiTitleVisibility", VISIBILITY_CHECKBOXES_DATA,
+        HI_SETTINGS.GetVisibility, HI_SETTINGS.SetVisibility)
     local column2_y = self.size_y
 
     self.size_y = 0
-    self:AddOtherCheckboxes(3)
-    self:AddFadeAnimationTimeSpinner(3)
-    self:AddHideOutOfCombatTimeSpinner(3)
-    self:AddWidgetScaleSpinner(3)
+    self:AddCheckboxGroup(3, "hiTitleOther", OTHER_CHECKBOXES_DATA,
+        HI_SETTINGS.GetOtherOption, HI_SETTINGS.SetOtherOption)
+    self:AddOtherSpinners(3)
     local column3_y = self.size_y
 
     self.size_y = math.max(column1_y, column2_y, column3_y)
@@ -175,102 +174,80 @@ function HiSettingsScreen:OnDestroy()
     HiSettingsScreen._base.OnDestroy(self)
 end
 
-function HiSettingsScreen:AddOpacitySpinners(column)
-    -- Title opacity
-    local title = self:AddChild(Text(CHATFONT, FONT_SIZE, HI_LOC:Get("hiTitleOpacity"), UICOLOURS.GOLD))
-    local offset_x = COLUMN_WIDTH * (column - 1 - (COLUMNS_NUM - 1) / 2)
-    self:RegisterElement(title, COLUMNS_NUM + 1, Vector3(offset_x, 0, 0))
+local function GetColumnX(column)
+    return COLUMN_WIDTH * (column - (COLUMNS_NUM + 1) / 2)
+end
 
-    for i, v in ipairs(OPACITY_SPINNERS_DATA) do
-        local spinner = self:AddChild(TEMPLATES.LabelSpinner(HI_LOC:Get(v.locKey), OPACITY_OPTIONS, 400, 150, nil, nil, nil, FONT_SIZE, -75))
-        spinner.spinner:SetSelected(HI_SETTINGS:GetOpacity(v.index))
-        spinner.spinner:SetOnChangedFn(function(selected, old)
-            HI_SETTINGS:SetOpacity(v.index, selected)
+function HiSettingsScreen:AddTitle(column, locKey)
+    local title = self:AddChild(Text(CHATFONT, FONT_SIZE, HI_LOC:Get(locKey), UICOLOURS.GOLD))
+    self:RegisterElement(title, COLUMNS_NUM + 1, Vector3(GetColumnX(column), 0, 0))
+end
+
+function HiSettingsScreen:AddSpinner(column, locKey, options, selected, offsetY)
+    local row = self:AddChild(TEMPLATES.LabelSpinner(HI_LOC:Get(locKey), options,
+        COLUMN_WIDTH, 150, nil, nil, nil, FONT_SIZE, -75))
+    -- SetSelected can fire the change callback, so initialize before binding it.
+    row.spinner:SetSelected(selected)
+    self:RegisterElement(row, column, Vector3(GetColumnX(column), offsetY or PADDING_VERTICAL_SMALL, 0))
+    return row.spinner
+end
+
+function HiSettingsScreen:AddOpacitySpinners(column)
+    self:AddTitle(column, "hiTitleOpacity")
+    for _, option in ipairs(OPACITY_SPINNERS_DATA) do
+        local spinner = self:AddSpinner(column, option.locKey, OPACITY_OPTIONS,
+            HI_SETTINGS:GetOpacity(option.index), option.offset_y)
+        spinner:SetOnChangedFn(function(selected)
+            HI_SETTINGS:SetOpacity(option.index, selected)
         end)
-        self:RegisterElement(spinner, column, Vector3(offset_x, v.offset_y, 0))
     end
 end
 
 function HiSettingsScreen:AddColourSpinners(column)
-    -- Title colour
-    local title = self:AddChild(Text(CHATFONT, FONT_SIZE, HI_LOC:Get("hiTitleColour"), UICOLOURS.GOLD))
-    local offset_x = COLUMN_WIDTH * (column - 1 - (COLUMNS_NUM - 1) / 2)
-    self:RegisterElement(title, COLUMNS_NUM + 1, Vector3(offset_x, 0, 0))
-
-    for i, v in ipairs(COLOUR_SPINNERS_DATA) do
-        local spinner = self:AddChild(TEMPLATES.LabelSpinner(HI_LOC:Get(v.locKey), MakeColourOptions(), 400, 150, nil, nil, nil, FONT_SIZE, -75))
-        spinner.spinner:SetSelected(HI_SETTINGS:GetColourIndex(v.index))
-        spinner.spinner:SetOnChangedFn(function(selected, old)
-            HI_SETTINGS:SetColourIndex(v.index, selected)
-            spinner.spinner:SetTextColour(HI_SETTINGS:GetColour(v.index))
+    self:AddTitle(column, "hiTitleColour")
+    for _, option in ipairs(COLOUR_SPINNERS_DATA) do
+        local spinner = self:AddSpinner(column, option.locKey, MakeColourOptions(),
+            HI_SETTINGS:GetColourIndex(option.index), option.offset_y)
+        spinner:SetTextColour(HI_SETTINGS:GetColour(option.index))
+        spinner:SetOnChangedFn(function(selected)
+            HI_SETTINGS:SetColourIndex(option.index, selected)
+            spinner:SetTextColour(HI_SETTINGS:GetColour(option.index))
         end)
-        spinner.spinner:SetTextColour(HI_SETTINGS:GetColour(v.index))
-        self:RegisterElement(spinner, column, Vector3(offset_x, v.offset_y, 0))
     end
 end
 
-function HiSettingsScreen:AddVisibilityCheckboxes(column)
-    -- Title visibilities
-    local title = self:AddChild(Text(CHATFONT, FONT_SIZE, HI_LOC:Get("hiTitleVisibility"), UICOLOURS.GOLD))
-    local offset_x = COLUMN_WIDTH * (column - 1 - (COLUMNS_NUM - 1) / 2)
-    self:RegisterElement(title, COLUMNS_NUM + 1, Vector3(offset_x, 0, 0))
-
-    for i, v in ipairs(VISIBILITY_CHECKBOXES_DATA) do
+function HiSettingsScreen:AddCheckboxGroup(column, titleKey, options, getValue, setValue)
+    self:AddTitle(column, titleKey)
+    local x = GetColumnX(column) + PADDING_HORIZONTAL_CHECKBOXES
+    for i, option in ipairs(options) do
         local checkbox = self:AddChild(TEMPLATES.LabelCheckbox(function(w)
-            local new_visibility = not HI_SETTINGS:GetVisibility(i)
-            HI_SETTINGS:SetVisibility(i, new_visibility)
-            w.checked = new_visibility
+            local value = not getValue(HI_SETTINGS, i)
+            setValue(HI_SETTINGS, i, value)
+            w.checked = value
             w:Refresh()
-        end, HI_SETTINGS:GetVisibility(i), HI_LOC:Get(v.locKey)))
-        self:RegisterElement(checkbox, column, Vector3(offset_x + PADDING_HORIZONTAL_CHECKBOXES, v.offset_y, 0))
+        end, getValue(HI_SETTINGS, i), HI_LOC:Get(option.locKey)))
+        self:RegisterElement(checkbox, column, Vector3(x, option.offset_y, 0))
     end
 end
 
-function HiSettingsScreen:AddOtherCheckboxes(column)
-    -- Title visibilities
-    local title = self:AddChild(Text(CHATFONT, FONT_SIZE, HI_LOC:Get("hiTitleOther"), UICOLOURS.GOLD))
-    local offset_x = COLUMN_WIDTH * (column - 1 - (COLUMNS_NUM - 1) / 2)
-    self:RegisterElement(title, COLUMNS_NUM + 1, Vector3(offset_x, 0, 0))
-
-    for i, v in ipairs(OTHER_CHECKBOXES_DATA) do
-        local checkbox = self:AddChild(TEMPLATES.LabelCheckbox(function(w)
-            local new_value = not HI_SETTINGS:GetOtherOption(i)
-            HI_SETTINGS:SetOtherOption(i, new_value)
-            w.checked = new_value
-            w:Refresh()
-        end, HI_SETTINGS:GetOtherOption(i), HI_LOC:Get(v.locKey)))
-        self:RegisterElement(checkbox, column, Vector3(offset_x + PADDING_HORIZONTAL_CHECKBOXES, v.offset_y, 0))
-    end
-end
-
-function HiSettingsScreen:AddFadeAnimationTimeSpinner(column)
-    local spinner = self:AddChild(TEMPLATES.LabelSpinner(HI_LOC:Get("hiSpinnerOtherFadeAnim"), FADE_ANIMATION_TIME_DATA, 400, 150, nil, nil, nil, FONT_SIZE, -75))
-    spinner.spinner:SetSelected(HI_SETTINGS:GetFadeAnimationTime())
-    spinner.spinner:SetOnChangedFn(function(selected, old)
+function HiSettingsScreen:AddOtherSpinners(column)
+    local fade = self:AddSpinner(column, "hiSpinnerOtherFadeAnim", FADE_ANIMATION_TIME_DATA,
+        HI_SETTINGS:GetFadeAnimationTime())
+    fade:SetOnChangedFn(function(selected)
         HI_SETTINGS:SetFadeAnimationTime(selected)
     end)
-    local offset_x = COLUMN_WIDTH * (column - 1 - (COLUMNS_NUM - 1) / 2)
-    self:RegisterElement(spinner, column, Vector3(offset_x, PADDING_VERTICAL_SMALL, 0))
-end
 
-function HiSettingsScreen:AddHideOutOfCombatTimeSpinner(column)
-    local spinner = self:AddChild(TEMPLATES.LabelSpinner(HI_LOC:Get("hiSpinnerOtherHideHpOutOfCombat"), HIDE_OUT_OF_COMBAT_TIME_DATA, 400, 150, nil, nil, nil, FONT_SIZE, -75))
-    spinner.spinner:SetSelected(HI_SETTINGS:GetHideOutOfCombatTime())
-    spinner.spinner:SetOnChangedFn(function(selected, old)
+    local timeout = self:AddSpinner(column, "hiSpinnerOtherHideHpOutOfCombat", HIDE_OUT_OF_COMBAT_TIME_DATA,
+        HI_SETTINGS:GetHideOutOfCombatTime())
+    timeout:SetOnChangedFn(function(selected)
         HI_SETTINGS:SetHideOutOfCombatTime(selected)
     end)
-    local offset_x = COLUMN_WIDTH * (column - 1 - (COLUMNS_NUM - 1) / 2)
-    self:RegisterElement(spinner, column, Vector3(offset_x, PADDING_VERTICAL_SMALL, 0))
-end
 
-function HiSettingsScreen:AddWidgetScaleSpinner(column)
-    local spinner = self:AddChild(TEMPLATES.LabelSpinner(HI_LOC:Get("hiSpinnerOtherScale"), WIDGET_SCALE_DATA, 400, 150, nil, nil, nil, FONT_SIZE, -75))
-    spinner.spinner:SetSelected(HI_SETTINGS:GetWidgetScale())
-    spinner.spinner:SetOnChangedFn(function(selected, old)
+    local scale = self:AddSpinner(column, "hiSpinnerOtherScale", WIDGET_SCALE_DATA,
+        HI_SETTINGS:GetWidgetScale())
+    scale:SetOnChangedFn(function(selected)
         HI_SETTINGS:SetWidgetScale(selected)
     end)
-    local offset_x = COLUMN_WIDTH * (column - 1 - (COLUMNS_NUM - 1) / 2)
-    self:RegisterElement(spinner, column, Vector3(offset_x, PADDING_VERTICAL_SMALL, 0))
 end
 
 function HiSettingsScreen:RegisterElement(element, column, offset)

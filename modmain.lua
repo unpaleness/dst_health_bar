@@ -56,15 +56,11 @@ local function HiClientTryCreateHpWidget(inst, reactivate)
     widget = root:AddChild(HiHpWidget(inst._hiCurrentHealth, inst._hiMaxHealth))
     widget:SetTarget(inst)
     inst._hiHpWidget = widget
-    if not settings.cached_hp_widgets[serverGuid] then
-        settings.cached_hp_widgets_num = settings.cached_hp_widgets_num + 1
-    end
     settings.cached_hp_widgets[serverGuid] = widget
     return widget
 end
 
 local function HiClientTryRemoveHpWidget(inst)
-    -- print("HiClientTryRemoveHpWidget", inst)
     if GLOBAL.TheNet:IsDedicated() then
         return
     end
@@ -75,7 +71,6 @@ local function HiClientTryRemoveHpWidget(inst)
     if widget.inst and widget.inst:IsValid() then
         widget:InitRemoving()
     end
-    -- print("HiClientTryRemoveHpWidget", inst, ", cached widgets: ", GLOBAL.HI_SETTINGS.cached_hp_widgets_num)
 end
 
 local function HiClientTrySpawnDamageWidget(inst, delta)
@@ -127,28 +122,14 @@ local function HiClientOnPlayerActivated(_, player)
     end
 end
 
-local function HiClientOnCombatTargetDirty(inst)
-    -- print("HiClientOnCombatTargetDirty", inst)
-	local hpWidget = HiClientTryCreateHpWidget(inst)
-	if hpWidget ~= nil then
-		hpWidget:UpdateState()
-    else
-        -- print("HiClientOnCombatTargetDirty", inst, "invalid widget!")
-	end
-end
-
-local function HiClientOnFollowTargetDirty(inst)
-    -- print("HiClientOnFollowTargetDirty", inst, inst._hiServerGuidReplicated:value())
-	local hpWidget = HiClientTryCreateHpWidget(inst)
-	if hpWidget ~= nil then
-		hpWidget:UpdateState()
-    else
-        -- print("HiClientOnFollowTargetDirty", inst, "invalid widget!")
-	end
+local function HiClientOnStateDirty(inst)
+    local widget = HiClientTryCreateHpWidget(inst)
+    if widget then
+        widget:UpdateState()
+    end
 end
 
 local function HiClientOnEntityActive(inst)
-    -- print("HiClientOnEntityActive", inst)
     if inst == nil or not inst:IsValid() then
         return
     end
@@ -156,7 +137,6 @@ local function HiClientOnEntityActive(inst)
 end
 
 local function HiClientOnEntityPassive(inst)
-    -- print("HiClientOnEntityPassive", inst)
     if inst == nil or not inst:IsValid() then
         return
     end
@@ -169,60 +149,13 @@ local function HiClientOnCurrentRiderGuidDirty(inst)
     end
 end
 
---[[
-local function HiClientOnCombinedDamageStringDirty(inst)
-	local combinedDamageStringReplicated = inst._hiCombinedDamageString:value()
-	print("HiClientOnCombinedDamageStringDirty:", inst, ": pack: ", combinedDamageStringReplicated)
-	local tokens = string.split(combinedDamageStringReplicated, ";")
-	for i, token in ipairs(tokens) do
-		print("HiClientOnCombinedDamageStringDirty:", inst, ": tokens: ", i, " - ", token)
-	end
-	if #tokens < 2 then
-		print("HiClientOnCombinedDamageStringDirty:", inst, " bad params pack")
-		return
-	end
-	local value = GLOBAL.tonumber(tokens[1]) or 0
-	local type = tokens[2]
-	if value == nil then
-		print("HiClientOnCombinedDamageStringDirty:", inst, " bad value")
-		return
-	end
-	if value ~= 0 then
-        if not GLOBAL.TheNet:IsDedicated() and GLOBAL.ThePlayer ~= nil then
-            GLOBAL.ThePlayer.HUD.overlayroot:AddChild(HiDamageWidget(inst, value, type))
-        end
-	end
-end
-]]
-
-local function HiClientOnExitLimbo(inst)
-    -- print("HiClientOnExitLimbo", inst)
-    HiClientOnEntityActive(inst)
-end
-
-local function HiClientOnWake(inst)
-    -- print("HiClientOnWake", inst)
-    HiClientOnEntityActive(inst)
-end
-
 local function HiClientOnEnterLimbo(inst)
     if inst._hiCurrentRiderGuidReplicated:value() == 0 then
         HiClientOnEntityPassive(inst)
     end
 end
 
-local function HiClientOnSleep(inst)
-    -- print("HiClientOnSleep", inst)
-    HiClientOnEntityPassive(inst)
-end
-
-local function HiClientOnRemove(inst)
-    -- print("HiClientOnRemove", inst)
-    HiClientOnEntityPassive(inst)
-end
-
 local function HiClientOnMouseOver(inst)
-    -- print("HiClientOnMouseOver", inst)
     local widget = HiClientTryCreateHpWidget(inst)
     if widget ~= nil then
         widget.isHovered = true
@@ -244,55 +177,18 @@ local function HiOnIsInInventoryDirty(inst)
     end
 end
 
-local function HiOnIsBeingDomesticatedDirty(inst)
-    -- print("HiOnIsBeingDomesticatedDirty", inst)
-    local widget = HiClientTryCreateHpWidget(inst)
-    if widget ~= nil then
-        widget:UpdateState()
-    end
-end
-
-local function HiOnIsGhostDirty(inst)
-    -- print("HiOnIsGhostDirty", inst)
-    local widget = HiClientTryCreateHpWidget(inst)
-    if widget ~= nil then
-        widget:UpdateState()
-    end
-end
-
 -- Server methods
 
 local function HiServerOnStartFollowing(inst, data)
-	-- print("HiServerOnStartFollowing", inst, data.leader)
-	local leader = data.leader
-	inst._hiFollowTargetGuidReplicated:set(leader ~= nil and leader._hiServerGuidReplicated:value() or 0)
+    local leader = data.leader
+    inst._hiFollowTargetGuidReplicated:set(leader ~= nil and leader._hiServerGuidReplicated:value() or 0)
 end
 
-local function HiServerOnStopFollowing(inst, data)
-	-- print("HiServerOnStopFollowing", inst, data.leader)
-	inst._hiFollowTargetGuidReplicated:set(0)
+local function HiServerOnStopFollowing(inst)
+    inst._hiFollowTargetGuidReplicated:set(0)
 end
-
---[[
-local function HiServerOnAttacked(inst, data)
-	local combatComponent = inst.components.combat
-    if combatComponent == nil then
-		return
-	end
-	if data == nil or data.original_damage == nil or data.damageresolved == nil then
-		return
-	end
-	local damage_blocked = data.original_damage - data.damageresolved
-	if damage_blocked > 0 then
-		local damage_string = tostring(damage_blocked) .. ";blocked"
-		inst._hiCombinedDamageString:set_local(damage_string)
-		inst._hiCombinedDamageString:set(damage_string)
-	end
-end
-]]
 
 local function HiServerOnRiderChange(inst, data)
-    -- print("HiServerOnRiderChanged", inst, data and data.newrider or nil)
     if data and data.newrider then
         inst._hiCurrentRiderGuidReplicated:set(data.newrider._hiServerGuidReplicated:value())
     else
@@ -319,7 +215,6 @@ local function HiServerOnDomesticationChange(inst, data)
 end
 
 local function HiServerOnChangeGhost(inst)
-    -- print("HiServerOnChangeGhost", inst, inst:HasTag("playerghost"))
     inst._hiIsGhostReplicated:set(inst:HasTag("playerghost"))
 end
 
@@ -382,37 +277,28 @@ local function HiServerOnCombatTargetChanged(inst)
     end
 end
 
--- Subscription on all prefabs initialization. Here we create network variables, make subscriptions on events. This should be done on both client and server
-
+-- Component post-inits can run before the prefab post-init.
 local function InitPrefab(inst)
-    if inst == nil then
-        return
-    end
-    if inst._hiInitializedLocal ~= nil and inst._hiInitializedLocal then
+    if not inst or inst._hiInitializedLocal then
         return
     end
     inst._hiInitializedLocal = true
-    -- print("InitPrefab:", inst, ": Start")
-    -- authorized health value, caluclated on server, replicated to client
-    -- possibly overhead here as it is added to every single prefab, but seems to work
+
     inst._hiServerGuidReplicated = GLOBAL.net_int(inst.GUID, "_hiServerGuidReplicated", "hiOnServerGuidDirty")
     inst._hiServerGuidReplicated:set(inst.GUID)
     inst._hiCurrentHealthReplicated = GLOBAL.net_float(inst.GUID, "_hiCurrentHealthReplicated", "hiOnCurrentHealthDirty")
     inst._hiMaxHealthReplicated = GLOBAL.net_float(inst.GUID, "_hiMaxHealthReplicated", "hiOnMaxHealthDirty")
-	inst._hiCombatTargetGuidReplicated = GLOBAL.net_int(inst.GUID, "_hiCombatTargetGuidReplicated", "hiOnCombatTargetDirty")
-	inst._hiFollowTargetGuidReplicated = GLOBAL.net_int(inst.GUID, "_hiFollowTargetGuidReplicated", "hiOnFollowTargetDirty")
+    inst._hiCombatTargetGuidReplicated = GLOBAL.net_int(inst.GUID, "_hiCombatTargetGuidReplicated", "hiOnCombatTargetDirty")
+    inst._hiFollowTargetGuidReplicated = GLOBAL.net_int(inst.GUID, "_hiFollowTargetGuidReplicated", "hiOnFollowTargetDirty")
     inst._hiCurrentRiderGuidReplicated = GLOBAL.net_int(inst.GUID, "_hiCurrentRiderGuidReplicated", "hiOnCurrentRiderGuidDirty")
     inst._hiIsInInventoryReplicated = GLOBAL.net_bool(inst.GUID, "_hiIsInInventoryReplicated", "hiOnIsInInventoryDirty")
     inst._hiIsBeingDomesticatedReplicated = GLOBAL.net_bool(inst.GUID, "_hiIsBeingDomesticatedReplicated", "hiOnIsBeingDomesticatedDirty")
     inst._hiIsGhostReplicated = GLOBAL.net_bool(inst.GUID, "_hiIsGhostReplicated", "hiOnIsGhostDirty")
     inst._hiIsGhostReplicated:set(inst:HasTag("playerghost"))
-    -- this is a packed value+string data about damage replicated to client
-    -- inst._hiCombinedDamageString = GLOBAL.net_string(inst.GUID, "_hiCombinedDamageString_replicated", "hiOnCombinedDamageStringDirty")
+
     if GLOBAL.TheWorld.ismastersim then
-        -- print("AddPrefabPostInitAny:", inst, ": setting up server subscriptions")
         inst:ListenForEvent("startfollowing", HiServerOnStartFollowing)
         inst:ListenForEvent("stopfollowing", HiServerOnStopFollowing)
-        -- inst:ListenForEvent("attacked", HiServerOnAttacked)
         inst:ListenForEvent("riderchanged", HiServerOnRiderChange)
         inst:ListenForEvent("onputininventory", HiServerOnInInventoryChange)
         inst:ListenForEvent("exitlimbo", HiServerOnInInventoryChange)
@@ -422,33 +308,28 @@ local function InitPrefab(inst)
         inst:ListenForEvent("ms_respawnedfromghost", HiServerOnChangeGhost)
     end
     if not GLOBAL.TheNet:IsDedicated() then
-        -- print("AddPrefabPostInitAny:", inst, ": setting up client subscriptions")
-        -- introduce this value as the last value stored by client to calculate health diff upon replicated health value update
+        -- Keep the previous health values for client-side damage numbers.
         inst._hiCurrentHealth = 0
         inst._hiMaxHealth = 0
-        inst:ListenForEvent("exitlimbo", HiClientOnExitLimbo)
-        inst:ListenForEvent("entitywake", HiClientOnWake)
+        inst:ListenForEvent("exitlimbo", HiClientOnEntityActive)
+        inst:ListenForEvent("entitywake", HiClientOnEntityActive)
         inst:ListenForEvent("enterlimbo", HiClientOnEnterLimbo)
-        inst:ListenForEvent("entitysleep", HiClientOnSleep)
-        inst:ListenForEvent("onremove", HiClientOnRemove)
+        inst:ListenForEvent("entitysleep", HiClientOnEntityPassive)
+        inst:ListenForEvent("onremove", HiClientOnEntityPassive)
         inst:ListenForEvent("mouseover", HiClientOnMouseOver)
         inst:ListenForEvent("mouseout", HiClientOnMouseOut)
-        -- HiClientOnEntityActive(inst)
         inst:ListenForEvent("hiOnCurrentHealthDirty", HiClientOnHealthDirty)
         inst:ListenForEvent("hiOnMaxHealthDirty", HiClientOnHealthDirty)
-        inst:ListenForEvent("hiOnCombatTargetDirty", HiClientOnCombatTargetDirty)
-        inst:ListenForEvent("hiOnFollowTargetDirty", HiClientOnFollowTargetDirty)
-        -- inst:ListenForEvent("hiOnCombinedDamageStringDirty", HiClientOnCombinedDamageStringDirty)
+        inst:ListenForEvent("hiOnCombatTargetDirty", HiClientOnStateDirty)
+        inst:ListenForEvent("hiOnFollowTargetDirty", HiClientOnStateDirty)
         inst:ListenForEvent("hiOnCurrentRiderGuidDirty", HiClientOnCurrentRiderGuidDirty)
         inst:ListenForEvent("hiOnIsInInventoryDirty", HiOnIsInInventoryDirty)
-        inst:ListenForEvent("hiOnIsBeingDomesticatedDirty", HiOnIsBeingDomesticatedDirty)
-        inst:ListenForEvent("hiOnIsGhostDirty", HiOnIsGhostDirty)
+        inst:ListenForEvent("hiOnIsBeingDomesticatedDirty", HiClientOnStateDirty)
+        inst:ListenForEvent("hiOnIsGhostDirty", HiClientOnStateDirty)
     end
 end
 
-AddPrefabPostInitAny(function(inst)
-    InitPrefab(inst)
-end)
+AddPrefabPostInitAny(InitPrefab)
 
 AddComponentPostInit("combat", function(_, inst)
     if GLOBAL.TheWorld.ismastersim then

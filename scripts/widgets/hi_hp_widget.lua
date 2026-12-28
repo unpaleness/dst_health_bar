@@ -45,16 +45,13 @@ local function GetHpWidgetState(target)
         return STATE_HOSTILE
     end
     if target._hiIsBeingDomesticatedReplicated:value() then
-        -- print("GetHpWidgetState: being domesticated", target)
         return STATE_FRIEND
     end
     if target:HasTag("companion") then
-        -- print("GetHpWidgetState: is companion", target)
         return STATE_FRIEND
     end
     local followTargetGuid = target._hiFollowTargetGuidReplicated:value()
     if followTargetGuid == playerGuid then
-        -- print("GetHpWidgetState: follows player", target, followTargetGuid)
         return STATE_FRIEND
     end
 
@@ -91,12 +88,10 @@ local HiHpWidget = Class(HiBaseWidget, function(self, hp, maxHp)
 end)
 
 local function GetScaledValues(value, widgetScale)
-    -- Let's say 0.25 scale will be at value <= 1 and 1 scale will be at value >= 200
     local cap_min = 1
     local cap_max = 20000
     local result_min = 0.25
     local result_max = 1
-    -- local clamped_value = math.min(cap_max, math.max(math.abs(value), cap_min))
     local clamped_value = math.clamp(math.abs(value), cap_min, cap_max)
     local scale = math.log(clamped_value) / math.log(cap_max) * (result_max - result_min) + result_min
     local scale_x = math.max(widgetScale * math.floor(HP_SIZE_X * scale), MIN_BAR_SIZE)
@@ -263,11 +258,7 @@ function HiHpWidget:Kill()
     end
     if HI_SETTINGS.cached_hp_widgets[self.serverGuid] == self then
         HI_SETTINGS.cached_hp_widgets[self.serverGuid] = nil
-        HI_SETTINGS.cached_hp_widgets_num = HI_SETTINGS.cached_hp_widgets_num - 1
     end
-    self.boxBg:Kill()
-    self.box:Kill()
-    self.text:Kill()
     self._base.Kill(self)
 end
 

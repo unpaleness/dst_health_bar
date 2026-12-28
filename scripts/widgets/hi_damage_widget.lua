@@ -6,53 +6,37 @@ local SPEED = 100.0
 local ACCELERATION = -100.0
 local COLOR_DAMAGE = {1, 0, 0, 1}
 local COLOR_HEAL = {0, 1, 0, 1}
-local COLOR_BLOCKED = {1, 1, 1, 1}
 local FONT_SIZE_MAX = 50
 local FONT_SIZE_MIN = 10
 
 local function GetFontSize(value)
-    -- Let's say 0.25 scale will be at value <= 1 and 1 scale will be at value >= 200
     local cap_min = 1
     local cap_max = 200
     local result_min = 0.33
     local result_max = 1
-    -- local clamped_value = math.min(cap_max, math.max(math.abs(value), cap_min))
     local clamped_value = math.clamp(math.abs(value), cap_min, cap_max)
     local scale = math.log(clamped_value) / math.log(cap_max) * (result_max - result_min) + result_min
     local settingsScale = HI_SETTINGS:GetWidgetScale()
     return math.max(math.floor(FONT_SIZE_MAX * scale * settingsScale), FONT_SIZE_MIN)
 end
 
-local function HiFormatFloat(value)
-    local result = math.abs(value)
-    result = math.max(result, 0.5)
-    -- if result < 1 then
-    --     return math.floor(result * 1000 + 0.5) / 1000
-    -- end
-    return math.floor(result + 0.5)
-end
-
-local HiDamageWidget = Class(HiBaseWidget, function(self, hp_diff, type)
+local HiDamageWidget = Class(HiBaseWidget, function(self, hp_diff)
     HiBaseWidget._ctor(self, "HiDamageWidget")
     self.time = 0
 
     local random_angle = math.random() * math.pi
     self.direction = Vector3(math.cos(random_angle), math.sin(random_angle), 0)
 
-    local formatted_hp_diff = HiFormatFloat(hp_diff)
+    local formatted_hp_diff = math.max(1, math.floor(math.abs(hp_diff) + 0.5))
     local hp_diff_string = tostring(formatted_hp_diff)
     local value_color = COLOR_DAMAGE
-    if type == "blocked" then
-        value_color = COLOR_BLOCKED
-        hp_diff_string = "BLOCKED " .. hp_diff_string
-    elseif hp_diff > 0 then
+    if hp_diff > 0 then
         value_color = COLOR_HEAL
         hp_diff_string = "+" .. hp_diff_string
     end
     local font_size = GetFontSize(hp_diff)
     self.text = self:AddChild(Text(BODYTEXTFONT, font_size, hp_diff_string, value_color))
     self:SetFadeAlpha(HI_SETTINGS:GetDamageNumberOpacity())
-    self:UpdateWhilePaused(false)
 end)
 
 function HiDamageWidget:SetTarget(target)
@@ -70,11 +54,6 @@ function HiDamageWidget:GetWorldAnchor()
         return anchor + right * self.centerX
     end
     return anchor
-end
-
-function HiDamageWidget:Kill()
-    self.text:Kill()
-    self._base.Kill(self)
 end
 
 function HiDamageWidget:OnUpdate(dt)
