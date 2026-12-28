@@ -73,7 +73,6 @@ function HiDamageWidget:OnUpdate(dt)
 
     HiBaseWidget.OnUpdate(self, dt)
 
-    self.time = self.time + dt
     if self.time > LIFETIME then
         self:Kill()
     end

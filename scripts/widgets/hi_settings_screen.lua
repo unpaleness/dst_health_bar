@@ -128,7 +128,7 @@ local HiSettingsScreen = Class(Screen, function(self)
 
     self:FinalizeElements()
 
-    self.defaut_focus = self.button_close
+    self.default_focus = self.button_close
     self.last_focus = self.button_close
 
     for j = 1, COLUMNS_NUM do

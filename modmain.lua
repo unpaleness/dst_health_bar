@@ -243,20 +243,6 @@ end
 
 -- Server methods
 
-local function HiServerOnHealthDelta(inst, data)
-    local health_component = inst.components.health
-    if health_component == nil then
-        -- print("HiServerOnHealthDelta", inst, " have no \"health_component\" component")
-        return
-    end
-    local delta = health_component.currenthealth - inst._hiCachedLastHealthValue
-    -- print("HiServerOnHealthDelta", inst, health_component.currenthealth, inst._hiCachedLastHealthValue, delta)
-    if GLOBAL.math.abs(delta) >= 1 or health_component.currenthealth == health_component.maxhealth then
-        inst._hiCurrentHealthReplicated:set(health_component.currenthealth)
-        inst._hiCachedLastHealthValue = inst._hiCurrentHealthReplicated:value()
-    end
-end
-
 local function HiServerOnStartFollowing(inst, data)
 	-- print("HiServerOnStartFollowing", inst, data.leader)
 	local leader = data.leader
@@ -272,7 +258,6 @@ end
 local function HiServerOnAttacked(inst, data)
 	local combatComponent = inst.components.combat
     if combatComponent == nil then
-		print("HiServerOnHealthDelta", inst, "have no \"combat\" component")
 		return
 	end
 	if data == nil or data.original_damage == nil or data.damageresolved == nil then
@@ -319,47 +304,63 @@ local function HiServerOnChangeGhost(inst)
     inst._hiIsGhostReplicated:set(inst:HasTag("playerghost"))
 end
 
-local function HiServerProcessHealthComponent(health)
-	health.inst._hiCurrentHealthReplicated:set(health.currenthealth)
-	health.inst._hiMaxHealthReplicated:set(health.maxhealth)
-	local OldSetMaxHealth = health.SetMaxHealth
-	health.SetMaxHealth = function(self, amount)
-		OldSetMaxHealth(self, amount)
-		health.inst._hiMaxHealthReplicated:set(amount)
-	end
-    local OldSetPercent = health.SetPercent
-    health.SetPercent = function(self, percent, overtime, cause)
-        OldSetPercent(self, percent, overtime, cause);
-        -- health boost circuit for WX78 is done the way that we don't know that max hp even changed, so do it here manually
-		health.inst._hiMaxHealthReplicated:set(self.maxhealth)
+local function HiServerSyncCurrentHealth(health, force)
+    local replicated = health.inst._hiCurrentHealthReplicated
+    local previous = replicated:value()
+    local current = health.currenthealth
+    if current == previous then
+        return
     end
-    local OldOnLoad = health.OnLoad
-    health.OnLoad = function(self, data)
-        OldOnLoad(self, data);
-        -- health boost circuit for WX78 is done the way that we don't know that max hp even changed, so do it here manually
-		health.inst._hiMaxHealthReplicated:set(self.maxhealth)
+    -- Accumulate fractional changes, but always report death, revival and full health.
+    if force or current <= 0 or previous <= 0 or current == health.maxhealth
+        or GLOBAL.math.abs(current - previous) >= 1 then
+        replicated:set(current)
     end
 end
 
-local function HiServerProcessCombatComponent(combat)
-	local function OnChangeTarget(component, oldTarget, newTarget)
-        -- print("OnChangeTarget (server)", component.inst, oldTarget, newTarget)
-        component.inst._hiCombatTargetGuidReplicated:set(newTarget and newTarget._hiServerGuidReplicated:value() or 0)
-	end
-	local OldEngageTarget = combat.EngageTarget
-	combat.EngageTarget = function(self, target)
-		local oldTarget = self.target
-		OldEngageTarget(self, target)
-		local newTarget = self.target
-		OnChangeTarget(self, oldTarget, newTarget)
-	end
-	local OldDropTarget = combat.DropTarget
-	combat.DropTarget = function(self, target)
-		local oldTarget = self.target
-		OldDropTarget(self, target)
-		local newTarget = self.target
-		OnChangeTarget(self, oldTarget, newTarget)
-	end
+local function HiServerSyncMaxHealth(health)
+    local replicated = health.inst._hiMaxHealthReplicated
+    if health.maxhealth ~= replicated:value() then
+        replicated:set(health.maxhealth)
+    end
+end
+
+-- The replica can outlive its component. Look up the current component after
+-- the original setter runs and pass through all its return values.
+local function SyncAfterHealthSet(inst, sync, ...)
+    local health = inst.components.health
+    if health then
+        sync(health)
+    end
+    return ...
+end
+
+local function HiServerProcessHealthComponent(health)
+    local replica = health.inst.replica.health
+    if not replica._hiHealthHooked then
+        -- DST calls these setters even for direct writes to currenthealth and maxhealth.
+        local setCurrent = replica.SetCurrent
+        local setMax = replica.SetMax
+        replica.SetCurrent = function(self, ...)
+            return SyncAfterHealthSet(self.inst, HiServerSyncCurrentHealth, setCurrent(self, ...))
+        end
+        replica.SetMax = function(self, ...)
+            return SyncAfterHealthSet(self.inst, HiServerSyncMaxHealth, setMax(self, ...))
+        end
+        replica._hiHealthHooked = true
+    end
+    HiServerSyncMaxHealth(health)
+    HiServerSyncCurrentHealth(health, true)
+end
+
+local function HiServerOnCombatTargetChanged(inst)
+    -- droppedtarget carries the previous target, so read the component instead.
+    local combat = inst.components.combat
+    local target = combat and combat.target
+    local guid = target and target.GUID or 0
+    if inst._hiCombatTargetGuidReplicated:value() ~= guid then
+        inst._hiCombatTargetGuidReplicated:set(guid)
+    end
 end
 
 -- Subscription on all prefabs initialization. Here we create network variables, make subscriptions on events. This should be done on both client and server
@@ -390,8 +391,6 @@ local function InitPrefab(inst)
     -- inst._hiCombinedDamageString = GLOBAL.net_string(inst.GUID, "_hiCombinedDamageString_replicated", "hiOnCombinedDamageStringDirty")
     if GLOBAL.TheWorld.ismastersim then
         -- print("AddPrefabPostInitAny:", inst, ": setting up server subscriptions")
-        inst._hiCachedLastHealthValue = 0
-        inst:ListenForEvent("healthdelta", HiServerOnHealthDelta)
         inst:ListenForEvent("startfollowing", HiServerOnStartFollowing)
         inst:ListenForEvent("stopfollowing", HiServerOnStopFollowing)
         -- inst:ListenForEvent("attacked", HiServerOnAttacked)
@@ -431,10 +430,15 @@ AddPrefabPostInitAny(function(inst)
     InitPrefab(inst)
 end)
 
-AddComponentPostInit("combat", function(self, inst)
+AddComponentPostInit("combat", function(_, inst)
     if GLOBAL.TheWorld.ismastersim then
         InitPrefab(inst)
-        HiServerProcessCombatComponent(self)
+        if not inst._hiCombatEventsRegistered then
+            inst:ListenForEvent("newcombattarget", HiServerOnCombatTargetChanged)
+            inst:ListenForEvent("droppedtarget", HiServerOnCombatTargetChanged)
+            inst._hiCombatEventsRegistered = true
+        end
+        HiServerOnCombatTargetChanged(inst)
     end
 end)
 AddComponentPostInit("health", function(self, inst)

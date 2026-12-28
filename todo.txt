@@ -44,4 +44,5 @@ BUGS
 +FIXED - hovering dead player's ghost shows some hp
 +FIXED - crash when ThePlayer is changed in game (wonkey <-> any character), widget are not cleaned up properly
 - heal indicator appears when hp bar is created (entity recieves initial hp diff)
+- not all cases of hp change are covered
 !- widgets appear on left bottom corner
