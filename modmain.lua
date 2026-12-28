@@ -75,7 +75,8 @@ end
 
 local function HiClientTrySpawnDamageWidget(inst, delta)
     local root = GetOverlayRoot()
-    if root and GLOBAL.CanEntitySeeTarget(GLOBAL.ThePlayer, inst) then
+    if root and IsActiveTarget(inst) and not inst._hiIsInInventoryReplicated:value()
+        and GLOBAL.CanEntitySeeTarget(GLOBAL.ThePlayer, inst) then
         local widget = root:AddChild(HiDamageWidget(delta))
         widget:SetTarget(inst)
     end
@@ -84,17 +85,31 @@ end
 local function HiClientSyncHealth(inst, showDelta)
     local hp = inst._hiCurrentHealthReplicated:value()
     local maxHp = inst._hiMaxHealthReplicated:value()
+    if maxHp <= 0 then
+        -- Health is absent. Fade out with the last readings and forget the old baseline.
+        inst._hiCurrentHealth = 0
+        inst._hiMaxHealth = 0
+        HiClientTryRemoveHpWidget(inst)
+        return
+    end
+
+    local widget = inst._hiHpWidget
+    if widget and inst._hiMaxHealth <= 0 then
+        -- A new health component arrived before the previous bar finished fading.
+        widget:Kill()
+        widget = nil
+    end
+
     if showDelta and inst._hiCurrentHealth > 0 and hp ~= inst._hiCurrentHealth then
         HiClientTrySpawnDamageWidget(inst, hp - inst._hiCurrentHealth)
     end
     inst._hiCurrentHealth = hp
     inst._hiMaxHealth = maxHp
 
-    local widget = inst._hiHpWidget
     if widget and (widget.hp ~= hp or widget.maxHp ~= maxHp) then
         widget:UpdateHp(hp, maxHp)
     end
-    if hp <= 0 or maxHp <= 0 then
+    if hp <= 0 then
         HiClientTryRemoveHpWidget(inst)
     elseif not widget or widget.isToRemove or not showDelta then
         HiClientTryCreateHpWidget(inst, true)
@@ -277,6 +292,39 @@ local function HiServerOnCombatTargetChanged(inst)
     end
 end
 
+local function HiServerOnHealthRemoved(inst)
+    if inst.components.health then
+        return
+    end
+    -- Clear the maximum first so the client can distinguish removal from death.
+    if inst._hiMaxHealthReplicated:value() ~= 0 then
+        inst._hiMaxHealthReplicated:set(0)
+    end
+    if inst._hiCurrentHealthReplicated:value() ~= 0 then
+        inst._hiCurrentHealthReplicated:set(0)
+    end
+end
+
+local function SyncAfterComponentRemoval(inst, sync, ...)
+    if inst:IsValid() then
+        sync(inst)
+    end
+    return ...
+end
+
+-- RemoveComponent detaches the component before calling its cleanup method.
+-- Each replacement needs its own hook, even when the replica is reused.
+local function HookComponentRemoval(component, sync)
+    if component._hiRemovalHooked then
+        return
+    end
+    local onRemove = component.OnRemoveFromEntity or function() end
+    component.OnRemoveFromEntity = function(self, ...)
+        return SyncAfterComponentRemoval(self.inst, sync, onRemove(self, ...))
+    end
+    component._hiRemovalHooked = true
+end
+
 -- Component post-inits can run before the prefab post-init.
 local function InitPrefab(inst)
     if not inst or inst._hiInitializedLocal then
@@ -331,9 +379,10 @@ end
 
 AddPrefabPostInitAny(InitPrefab)
 
-AddComponentPostInit("combat", function(_, inst)
+AddComponentPostInit("combat", function(self, inst)
     if GLOBAL.TheWorld.ismastersim then
         InitPrefab(inst)
+        HookComponentRemoval(self, HiServerOnCombatTargetChanged)
         if not inst._hiCombatEventsRegistered then
             inst:ListenForEvent("newcombattarget", HiServerOnCombatTargetChanged)
             inst:ListenForEvent("droppedtarget", HiServerOnCombatTargetChanged)
@@ -345,6 +394,7 @@ end)
 AddComponentPostInit("health", function(self, inst)
     if GLOBAL.TheWorld.ismastersim then
         InitPrefab(inst)
+        HookComponentRemoval(self, HiServerOnHealthRemoved)
         HiServerProcessHealthComponent(self)
     end
 end)
