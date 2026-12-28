@@ -107,7 +107,9 @@ end
 function HiHpWidget:ResetHeight()
     self:SetAnchor(nil, nil, nil)
     self.hasPosition = false
-    self:Hide()
+    if self.shown then
+        self:Hide()
+    end
 end
 
 function HiHpWidget:SetRiderGuid(guid)
@@ -267,7 +269,21 @@ local function FormatHp(value)
 end
 
 function HiHpWidget:UpdateHp(hp, maxHp, force)
-    if hp ~= self.hp or maxHp ~= self.maxHp or force then
+    local maxHpChanged = maxHp ~= self.maxHp
+    if maxHpChanged or self.appliedScale ~= self.widgetScale then
+        local x, y, textSize = GetScaledValues(maxHp, self.widgetScale)
+        self.appliedScale = self.widgetScale
+        if self.hpBarSizeX ~= x or self.hpBarSizeY ~= y or self.textSize ~= textSize then
+            self.hpBarSizeX = x
+            self.hpBarSizeY = y
+            self.textSize = textSize
+            self.boxBg:SetSize(x - BOX_BG_PADDING, y - BOX_BG_PADDING)
+            self.text:SetSize(textSize)
+            self:UpdateTextPosition()
+        end
+    end
+
+    if hp ~= self.hp or maxHpChanged or force then
         -- Don't update this if it is health initialization
         if self.maxHp and self.maxHp > 0 then
             self.LastShowHpActionTs = GetTime()
@@ -280,15 +296,7 @@ function HiHpWidget:UpdateHp(hp, maxHp, force)
         end
         self.text:SetString(resultString)
     end
-    local x, y, textSize = GetScaledValues(maxHp, self.widgetScale)
-    if self.hpBarSizeX ~= x or self.hpBarSizeY ~= y then
-        self.hpBarSizeX = x
-        self.hpBarSizeY = y
-        self.textSize = textSize
-        self.boxBg:SetSize(self.hpBarSizeX - BOX_BG_PADDING, self.hpBarSizeY - BOX_BG_PADDING)
-        self.text:SetSize(self.textSize)
-        self:UpdateTextPosition()
-    end
+
     local fraction = maxHp > 0 and math.clamp(hp / maxHp, 0, 1) or 0
     if fraction == 0 then
         self.box:Hide()
@@ -300,13 +308,17 @@ function HiHpWidget:UpdateHp(hp, maxHp, force)
     self.box:SetSize(hpBarFillerSizeX, self.hpBarSizeY - BOX_INNER_PADDING)
 end
 
-function HiHpWidget:UpdateState()
+function HiHpWidget:ReadTargetState()
     local combatTargetGuid = self.target ~= nil and self.target._hiCombatTargetGuidReplicated:value() or 0
     self.isAttacking = combatTargetGuid ~= 0
     self.isGhost = self.target ~= nil and self.target._hiIsGhostReplicated:value() or false
 
     self.state = GetHpWidgetState(self.target)
     self.isVisibleBySettings = self:GetVisibilityBySettings()
+end
+
+function HiHpWidget:UpdateState()
+    self:ReadTargetState()
     self:SetImageTint(HI_SETTINGS:GetColour(self.state))
 end
 
@@ -328,8 +340,8 @@ end
 
 function HiHpWidget:ApplySettings()
     self:ReadSettings()
+    self:ReadTargetState()
     self:UpdateOpacity()
-    self:UpdateState()
     self:UpdateHp(self.hp, self.maxHp, true)
 end
 
@@ -358,31 +370,21 @@ function HiHpWidget:GetVisibilityBySettings()
 end
 
 function HiHpWidget:IsVisibleByLogic()
-    if self.target == nil then
+    if self.target == nil or self.isGhost or self.isInInventory then
         return false
     end
-    -- don't show ghosts' hp
-    if self.isGhost then
-        return false
+
+    if self.showOnlyInCombat then
+        local showOutOfCombat = (self.state == STATE_PLAYER and self.showPlayersOutOfCombat)
+            or (self.state == STATE_FRIEND and self.showAlliesOutOfCombat)
+        -- The rider may check the mount before the mount updates its timestamp.
+        if not showOutOfCombat and self.LastShowHpActionTs + self.hideHpTimeout < GetTime()
+            and not self:HasShowHpAction() then
+            return false
+        end
     end
-    -- if player shouldn't see target (i.e. target is in shadow)
-    if not CanEntitySeeTarget(ThePlayer, self.target) then
-        return false
-    end
-    -- don't show hp bar for entities in inventory
-    if self.isInInventory then
-        return false
-    end
-    -- show players and allies if enabled in settings
-    if (self.state == STATE_PLAYER and self.showPlayersOutOfCombat) or (self.state == STATE_FRIEND and self.showAlliesOutOfCombat) then
-        return true
-    end
-    -- if out of combat
-    -- The rider may check the mount before the mount updates its timestamp.
-    if self.showOnlyInCombat and self.LastShowHpActionTs + self.hideHpTimeout < GetTime() and not self:HasShowHpAction() then
-        return false
-    end
-    return true
+
+    return CanEntitySeeTarget(ThePlayer, self.target)
 end
 
 function HiHpWidget:ShouldShow()
@@ -409,7 +411,9 @@ function HiHpWidget:OnUpdate(dt)
         self:UpdatePositions(wasVisible)
     end
     if not isToVisible and self.fadeOpacity == 0 then
-        self:Hide()
+        if self.shown then
+            self:Hide()
+        end
         if self.isToRemove then
             self:Kill()
         end
