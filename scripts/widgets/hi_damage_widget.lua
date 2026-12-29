@@ -41,19 +41,8 @@ end)
 
 function HiDamageWidget:SetTarget(target)
     -- Snapshot the hit frame, independent of the HP bar and subsequent poses.
-    local x1, y1, x2, y2 = HiBaseWidget.GetVisualBounds(target)
-    self.centerX = x1 and (x1 + x2) * 0.5 or 0
-    self.topHeight = y1 and -(y1 + y2) * 0.5 or 0
+    self.centerX, self.topHeight = HiBaseWidget.GetVisualFrame(target)
     HiBaseWidget.SetTarget(self, target)
-end
-
-function HiDamageWidget:GetWorldAnchor()
-    local anchor = HiBaseWidget.GetWorldAnchor(self)
-    if anchor and self.centerX ~= 0 and TheCamera and TheCamera.camera_up and TheCamera.camera_dir then
-        local right = TheCamera.camera_up:Cross(TheCamera.camera_dir)
-        return anchor + right * self.centerX
-    end
-    return anchor
 end
 
 function HiDamageWidget:OnUpdate(dt)

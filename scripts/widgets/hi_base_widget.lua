@@ -62,29 +62,33 @@ function HiBaseWidget.GetVisualBounds(target)
     end
 end
 
-function HiBaseWidget.GetVisualHeight(target)
+function HiBaseWidget.GetVisualFrame(target)
+    local x1, y1, x2, y2 = HiBaseWidget.GetVisualBounds(target)
+    if x1 == nil then
+        return 0, 0, nil
+    end
     -- Animation Y points down. A flying sprite can be entirely above its origin.
-    local _, minY = HiBaseWidget.GetVisualBounds(target)
-    if minY and minY < 0 then
-        return -minY
-    end
+    return (x1 + x2) * 0.5, -(y1 + y2) * 0.5, y1 < 0 and -y1 or nil
 end
 
-function HiBaseWidget:GetWorldAnchor()
-    if self.targetLastPosition == nil then
-        return nil
-    end
+function HiBaseWidget.GetScreenPosition(pos, centerX, height)
     local up = TheCamera and TheCamera.camera_up or WORLD_UP
-    return self.targetLastPosition + up * (self.topHeight or 0)
-end
-
-function HiBaseWidget:GetPosition()
-    local anchor = self:GetWorldAnchor()
-    if anchor == nil then
-        return nil
+    local anchor = pos + up * (height or 0)
+    if centerX and centerX ~= 0 and TheCamera and TheCamera.camera_up and TheCamera.camera_dir then
+        anchor = anchor + up:Cross(TheCamera.camera_dir) * centerX
     end
     local x, y = TheSim:GetScreenPos(anchor:Get())
     if x and y and math.abs(x) < math.huge and math.abs(y) < math.huge then
+        return x, y
+    end
+end
+
+function HiBaseWidget:GetPosition()
+    if self.targetLastPosition == nil then
+        return nil
+    end
+    local x, y = HiBaseWidget.GetScreenPosition(self.targetLastPosition, self.centerX, self.topHeight)
+    if x then
         return Vector3(x, y, 0)
     end
 end

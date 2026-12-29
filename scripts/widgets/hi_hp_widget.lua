@@ -75,6 +75,7 @@ local HiHpWidget = Class(HiBaseWidget, function(self, hp, maxHp)
     --
     -- animation
     self.fadeOpacity = 0
+    self.frame = {}
     --
     -- settings
     self.isVisibleBySettings = true
@@ -106,7 +107,6 @@ end
 
 function HiHpWidget:ResetHeight()
     self:SetAnchor(nil, nil, nil)
-    self.hasPosition = false
     if self.shown then
         self:Hide()
     end
@@ -127,9 +127,20 @@ function HiHpWidget:SetRiderGuid(guid)
     end
 end
 
-function HiHpWidget:UpdateTextPosition()
-    local offset = (self.hpBarSizeY + self.textSize) * 0.5
-    self.text:SetPosition(0, offset)
+function HiHpWidget:UpdateBounds()
+    -- Local bounds are relative to the bar centre, independent of the fade.
+    local showBar = HI_SETTINGS:GetHealthBarOpacity() > 0
+    local halfWidth = showBar and self.hpBarSizeX * 0.5 or 0
+    local halfHeight = showBar and self.hpBarSizeY * 0.5 or 0
+    local bottom, top = -halfHeight, halfHeight
+    if HI_SETTINGS:GetHealthNumberOpacity() > 0 then
+        local w, h = self.text:GetRegionSize()
+        halfWidth = math.max(halfWidth, w * 0.5)
+        local textBottom = self.textOffset - h * 0.5
+        bottom = showBar and math.min(bottom, textBottom) or textBottom
+        top = math.max(top, self.textOffset + h * 0.5)
+    end
+    self.halfWidth, self.bottom, self.top = halfWidth, bottom, top
 end
 
 function HiHpWidget:SetAnchor(target, pos, height)
@@ -138,94 +149,97 @@ function HiHpWidget:SetAnchor(target, pos, height)
     self.topHeight = height
 end
 
-function HiHpWidget:UpdateAnchor(target)
-    if target == nil or not target:IsValid() then
-        return
+local function GetVisualTarget(widget)
+    if widget.riderGuid == 0 then
+        return widget.target
     end
-    local pos = target:GetPosition()
-    local previous = self.heightTarget == target and self.topHeight or nil
-    local height = HiBaseWidget.GetVisualHeight(target) or previous
-    if previous ~= nil then
-        height = 0.75 * previous + 0.25 * height
-    end
-    self:SetAnchor(target, pos, height)
-end
-
-local function GetRider(inst, riderGuid)
-    local rider = HI_SETTINGS.cached_hp_widgets[riderGuid]
-    if rider and not rider.isToRemove and rider.target:IsValid() then
-        return rider.target, rider
+    local rider = HI_SETTINGS.cached_hp_widgets[widget.riderGuid]
+    if rider then
+        return rider.target
     end
     -- The rider entity can exist without its widget.
-    return inst:IsValid() and inst.entity:GetParent() or nil
+    return widget.target:IsValid() and widget.target.entity:GetParent() or nil
 end
 
-local function GetVisibleMount(guid)
-    local mount = HI_SETTINGS.mounts_by_rider[guid]
-    if mount and (mount.fadeOpacity > 0 or mount:ShouldShow()) then
-        return mount
+local function ReadFrame(widget, frame)
+    local target = GetVisualTarget(widget)
+    local w, h = TheSim:GetScreenSize()
+    frame.screenWidth, frame.screenHeight = w, h
+    if target == nil or not target:IsValid() then
+        frame.onScreen = false
+        return
+    end
+
+    local pos = target:GetPosition()
+    local centerX, centerY, height = HiBaseWidget.GetVisualFrame(target)
+    local x, y = HiBaseWidget.GetScreenPosition(pos, centerX, centerY)
+    frame.target, frame.pos, frame.height = target, pos, height
+    frame.onScreen = x ~= nil and x >= 0 and x <= w and y >= 0 and y <= h
+end
+
+function HiHpWidget:UpdateAnchor(frame, mount)
+    local height = frame.height
+    if self.heightTarget == frame.target and self.topHeight ~= nil then
+        height = 0.75 * self.topHeight + 0.25 * (height or self.topHeight)
+    end
+    self:SetAnchor(frame.target, frame.pos, height)
+    if mount then
+        mount:SetAnchor(frame.target, frame.pos, height)
     end
 end
 
-function HiHpWidget:GetOffset(mount)
+function HiHpWidget:GetBarOffsetY(mount)
     local gap = ABOVE_GAP * self.widgetScale
     local y = gap + self.hpBarSizeY * 0.5
     if mount then
         y = y + mount.hpBarSizeY + mount.textSize + gap
     end
-    return Vector3(0, y, 0)
+    return y
 end
 
-function HiHpWidget:SetBarPosition(pos)
-    self:SetPosition(pos)
-    self.hasPosition = true
-    if self.fadeOpacity > 0 and not self.shown then
+function HiHpWidget:SetBarPosition(x, y)
+    self:SetPosition(x, y, 0)
+    if not self.shown then
         self:Show()
     end
 end
 
-function HiHpWidget:PositionBars(mount)
+local function ClampAxis(value, lower, upper)
+    if lower > upper then
+        return (lower + upper) * 0.5
+    end
+    return math.clamp(value, lower, upper)
+end
+
+function HiHpWidget:PositionBars(mount, width, height)
     local pos = self:GetPosition()
     if pos == nil then
         return
     end
-    if mount and not self.isToRemove then
-        mount:SetAnchor(self.heightTarget, self.targetLastPosition, self.topHeight)
-        mount:SetBarPosition(pos + mount:GetOffset())
+    local offset = self:GetBarOffsetY(mount)
+    local halfWidth, bottom, top = self.halfWidth, offset + self.bottom, offset + self.top
+    local mountOffset
+    if mount then
+        -- Clamp the pair as one rectangle so the bars keep their spacing.
+        mountOffset = mount:GetBarOffsetY()
+        local mountBottom, mountTop = mountOffset + mount.bottom, mountOffset + mount.top
+        if self.fadeOpacity > 0 then
+            halfWidth = math.max(halfWidth, mount.halfWidth)
+            bottom = math.min(bottom, mountBottom)
+            top = math.max(top, mountTop)
+        else
+            halfWidth, bottom, top = mount.halfWidth, mountBottom, mountTop
+        end
+    end
+
+    local x = ClampAxis(pos.x, halfWidth, width - halfWidth)
+    local y = ClampAxis(pos.y, -bottom, height - top)
+    if mountOffset then
+        mount:SetBarPosition(x, y + mountOffset)
     end
     if self.fadeOpacity > 0 then
-        self:SetBarPosition(pos + self:GetOffset(mount))
+        self:SetBarPosition(x, y + offset)
     end
-end
-
-function HiHpWidget:UpdatePositions(wasVisible)
-    local mounts = HI_SETTINGS.mounts_by_rider
-    -- A departing rider keeps its last height while the mount takes over.
-    if self.isToRemove and mounts[self.serverGuid] then
-        if self.fadeOpacity > 0 then
-            self:PositionBars(mounts[self.serverGuid])
-        end
-        return
-    end
-
-    local target = self.target
-    if self.riderGuid ~= 0 then
-        local rider
-        target, rider = GetRider(self.target, self.riderGuid)
-        if rider and mounts[self.riderGuid] == self then
-            -- Release the gap if the rider updated before the end of our fade.
-            if wasVisible and self.fadeOpacity == 0 and rider.fadeOpacity > 0 then
-                rider:PositionBars(nil)
-            end
-            return
-        end
-    end
-    local mount = GetVisibleMount(self.serverGuid)
-    if self.fadeOpacity == 0 and mount == nil then
-        return
-    end
-    self:UpdateAnchor(target)
-    self:PositionBars(mount)
 end
 
 function HiHpWidget:SetImageTint(tint)
@@ -270,7 +284,8 @@ end
 
 function HiHpWidget:UpdateHp(hp, maxHp, force)
     local maxHpChanged = maxHp ~= self.maxHp
-    if maxHpChanged or self.appliedScale ~= self.widgetScale then
+    local scaleChanged = self.appliedScale ~= self.widgetScale
+    if maxHpChanged or scaleChanged then
         local x, y, textSize = GetScaledValues(maxHp, self.widgetScale)
         self.appliedScale = self.widgetScale
         if self.hpBarSizeX ~= x or self.hpBarSizeY ~= y or self.textSize ~= textSize then
@@ -279,11 +294,13 @@ function HiHpWidget:UpdateHp(hp, maxHp, force)
             self.textSize = textSize
             self.boxBg:SetSize(x - BOX_BG_PADDING, y - BOX_BG_PADDING)
             self.text:SetSize(textSize)
-            self:UpdateTextPosition()
+            self.textOffset = (y + textSize) * 0.5
+            self.text:SetPosition(0, self.textOffset)
         end
     end
 
-    if hp ~= self.hp or maxHpChanged or force then
+    local textChanged = hp ~= self.hp or maxHpChanged or force
+    if textChanged then
         -- Don't update this if it is health initialization
         if self.maxHp and self.maxHp > 0 then
             self.LastShowHpActionTs = GetTime()
@@ -295,6 +312,9 @@ function HiHpWidget:UpdateHp(hp, maxHp, force)
             resultString = resultString .. "/" .. FormatHp(maxHp)
         end
         self.text:SetString(resultString)
+    end
+    if textChanged or scaleChanged then
+        self:UpdateBounds()
     end
 
     local fraction = maxHp > 0 and math.clamp(hp / maxHp, 0, 1) or 0
@@ -377,7 +397,6 @@ function HiHpWidget:IsVisibleByLogic()
     if self.showOnlyInCombat then
         local showOutOfCombat = (self.state == STATE_PLAYER and self.showPlayersOutOfCombat)
             or (self.state == STATE_FRIEND and self.showAlliesOutOfCombat)
-        -- The rider may check the mount before the mount updates its timestamp.
         if not showOutOfCombat and self.LastShowHpActionTs + self.hideHpTimeout < GetTime()
             and not self:HasShowHpAction() then
             return false
@@ -387,42 +406,90 @@ function HiHpWidget:IsVisibleByLogic()
     return CanEntitySeeTarget(ThePlayer, self.target)
 end
 
-function HiHpWidget:ShouldShow()
-    return not self.isToRemove and self.isVisibleBySettings and self:IsVisibleByLogic()
+function HiHpWidget:ShouldShow(frame)
+    if self.isToRemove or not self.isVisibleBySettings or not self:IsVisibleByLogic() then
+        return false
+    end
+    frame = frame or {}
+    if frame.onScreen == nil then
+        ReadFrame(self, frame)
+    end
+    return frame.onScreen
 end
 
-function HiHpWidget:OnUpdate(dt)
+function HiHpWidget:UpdateFade(dt, frame)
     if self:HasShowHpAction() then
         self.LastShowHpActionTs = GetTime()
     end
-    local wasVisible = self.fadeOpacity > 0
-    local isToVisible = self:ShouldShow()
-    if isToVisible and self.fadeOpacity < 1 then
-        self.fadeOpacity = math.clamp(self.fadeOpacity + dt / self.fadeAnimationTime, 0, 1)
+    local visible = self:ShouldShow(frame)
+    if (visible and self.fadeOpacity < 1) or (not visible and self.fadeOpacity > 0) then
+        local step = dt / self.fadeAnimationTime
+        self.fadeOpacity = math.clamp(self.fadeOpacity + (visible and step or -step), 0, 1)
         self:UpdateOpacity()
     end
-    if not isToVisible and self.fadeOpacity > 0 then
-        self.fadeOpacity = math.clamp(self.fadeOpacity - dt / self.fadeAnimationTime, 0, 1)
-        self:UpdateOpacity()
+    if self.fadeOpacity == 0 and self.shown then
+        self:Hide()
+    end
+end
+
+function HiHpWidget:UpdateBars(dt, mount)
+    -- The first eligible bar reads the current frame for both widgets.
+    local frame = self.frame
+    self:UpdateFade(dt, frame)
+    if mount then
+        mount:UpdateFade(dt, frame)
     end
 
-    -- SetTarget calls OnUpdate(0) before the widget is registered with its partner.
-    if dt > 0 then
-        self:UpdatePositions(wasVisible)
+    local visibleMount = mount and mount.fadeOpacity > 0 and mount or nil
+    local draw = self.fadeOpacity > 0 or visibleMount ~= nil
+    if draw and frame.onScreen == nil then
+        -- A fading bar still needs its position after failing the visibility checks.
+        ReadFrame(self, frame)
     end
-    if not isToVisible and self.fadeOpacity == 0 then
-        if self.shown then
-            self:Hide()
-        end
-        if self.isToRemove then
-            self:Kill()
-        end
+    if frame.pos then
+        -- Keep smoothing even when the frame centre is outside the screen.
+        self:UpdateAnchor(frame, mount)
+    end
+    if draw then
+        self:PositionBars(visibleMount, frame.screenWidth, frame.screenHeight)
+    end
+    frame.onScreen, frame.target, frame.pos = nil, nil, nil
+
+    if mount and mount.isToRemove and mount.fadeOpacity == 0 then
+        mount:Kill()
+    end
+    if self.isToRemove and self.fadeOpacity == 0 then
+        self:Kill()
+    end
+end
+
+function HiHpWidget:OnUpdate(dt)
+    -- SetTarget calls OnUpdate(0) before the widget is registered.
+    if dt <= 0 then
+        return
+    end
+    if self.updatedByPartner then
+        self.updatedByPartner = false
         return
     end
 
-    -- The rider may have positioned this mount before the mount's own update.
-    if self.fadeOpacity > 0 and self.hasPosition and not self.shown then
-        self:Show()
+    -- DST can dispatch the two widgets in either order, even on their last frame.
+    local mounts = HI_SETTINGS.mounts_by_rider
+    local widgets = HI_SETTINGS.cached_hp_widgets
+    if self.riderGuid ~= 0 and mounts[self.riderGuid] == self then
+        local rider = widgets[self.riderGuid]
+        if rider then
+            rider.updatedByPartner = true
+            rider:UpdateBars(dt, self)
+            return
+        end
+    end
+    local mount = mounts[self.serverGuid]
+    if mount and widgets[self.serverGuid] == self then
+        mount.updatedByPartner = true
+        self:UpdateBars(dt, mount)
+    else
+        self:UpdateBars(dt)
     end
 end
 
