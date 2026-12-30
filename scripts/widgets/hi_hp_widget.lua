@@ -13,7 +13,7 @@ local ABOVE_GAP = 8
 
 local DAMAGE_INDICATOR_HOLD_TIME = 0.5
 local DAMAGE_INDICATOR_SHRINK_TIME = 0.5
-local DAMAGE_INDICATOR_COLOUR_MULTIPLIER = 2
+local DAMAGE_INDICATOR_HIGHLIGHT_BLEND = 0.55
 
 local STATE_NEUTRAL = 1
 local STATE_FRIEND = 2
@@ -91,7 +91,7 @@ local HiHpWidget = Class(HiBaseWidget, function(self, hp, maxHp)
     self.box = self:AddChild(NineSlice("images/hp_white.xml"))
     -- The fill's NineSlice adds the same fixed edge on all four sides.
     self.fillEdge = self.box.mid_right:GetSize()
-    self.text = self:AddChild(Text(BODYTEXTFONT, FONT_SIZE_MAX, "", { 1, 1, 1, 1 }))
+    self.text = self:AddChild(Text(BODYTEXTFONT, FONT_SIZE_MAX, "", UICOLOURS.IVORY))
     self:UpdateOpacity()
     self:UpdateHp(hp, maxHp)
 end)
@@ -327,7 +327,12 @@ function HiHpWidget:SetImageTint(tint)
     local alpha = tint[4] * self.fadeOpacity * HI_SETTINGS:GetHealthBarOpacity()
     self.box:SetTint(tint[1], tint[2], tint[3], alpha)
     if self.damageIndicator then
-        self.damageIndicator:SetTint(tint[1] * DAMAGE_INDICATOR_COLOUR_MULTIPLIER, tint[2] * DAMAGE_INDICATOR_COLOUR_MULTIPLIER, tint[3] * DAMAGE_INDICATOR_COLOUR_MULTIPLIER, alpha)
+        local highlight = UICOLOURS.EGGSHELL
+        self.damageIndicator:SetTint(
+            Lerp(tint[1], highlight[1], DAMAGE_INDICATOR_HIGHLIGHT_BLEND),
+            Lerp(tint[2], highlight[2], DAMAGE_INDICATOR_HIGHLIGHT_BLEND),
+            Lerp(tint[3], highlight[3], DAMAGE_INDICATOR_HIGHLIGHT_BLEND),
+            alpha)
     end
 end
 

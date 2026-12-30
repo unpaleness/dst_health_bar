@@ -1,13 +1,13 @@
 local SETTINGS_FILE = "hi_settings"
 
 local COLOURS = {
-    { locKey = "hiColourRed",    colour = {0.75, 0.25, 0.25, 1.00} },
-    { locKey = "hiColourGreen",  colour = {0.25, 0.75, 0.25, 1.00} },
-    { locKey = "hiColourBlue",   colour = {0.25, 0.25, 0.75, 1.00} },
-    { locKey = "hiColourYellow", colour = {0.75, 0.75, 0.25, 1.00} },
-    { locKey = "hiColourPurple", colour = {0.75, 0.25, 0.75, 1.00} },
-    { locKey = "hiColourCian",   colour = {0.25, 0.75, 0.75, 1.00} },
-    { locKey = "hiColourGrey",   colour = {0.75, 0.75, 0.75, 1.00} },
+    { locKey = "hiColourRed",    colour = RGB(191, 72, 59) },
+    { locKey = "hiColourGreen",  colour = RGB(141, 162, 91) },
+    { locKey = "hiColourBlue",   colour = RGB(91, 132, 170) },
+    { locKey = "hiColourYellow", colour = RGB(210, 163, 77) },
+    { locKey = "hiColourPurple", colour = RGB(160, 120, 168) },
+    { locKey = "hiColourCian",   colour = RGB(98, 168, 164) },
+    { locKey = "hiColourGrey",   colour = RGB(178, 164, 148) },
 }
 
 local DEFAULT_SETTINGS = {
