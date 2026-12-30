@@ -1,4 +1,6 @@
 local Text = require "widgets/text"
+local Image = require "widgets/image"
+local easing = require "easing"
 local HiBaseWidget = require "widgets/hi_base_widget"
 local NineSlice = require "widgets/nineslice"
 
@@ -8,6 +10,10 @@ local BOX_BG_PADDING = 6
 local BOX_INNER_PADDING = 6
 local MIN_BAR_SIZE = math.max(BOX_BG_PADDING, BOX_INNER_PADDING) + 1
 local ABOVE_GAP = 8
+
+local DAMAGE_INDICATOR_HOLD_TIME = 0.5
+local DAMAGE_INDICATOR_SHRINK_TIME = 0.5
+local DAMAGE_INDICATOR_COLOUR_MULTIPLIER = 2
 
 local STATE_NEUTRAL = 1
 local STATE_FRIEND = 2
@@ -83,6 +89,8 @@ local HiHpWidget = Class(HiBaseWidget, function(self, hp, maxHp)
     --
     self.boxBg = self:AddChild(NineSlice("images/hp_bg.xml"))
     self.box = self:AddChild(NineSlice("images/hp_white.xml"))
+    -- The fill's NineSlice adds the same fixed edge on all four sides.
+    self.fillEdge = self.box.mid_right:GetSize()
     self.text = self:AddChild(Text(BODYTEXTFONT, FONT_SIZE_MAX, "", { 1, 1, 1, 1 }))
     self:UpdateOpacity()
     self:UpdateHp(hp, maxHp)
@@ -161,11 +169,10 @@ local function GetVisualTarget(widget)
     return widget.target:IsValid() and widget.target.entity:GetParent() or nil
 end
 
-local function ReadFrame(widget, frame)
-    local target = GetVisualTarget(widget)
+local function ReadFrame(target, frame)
     local w, h = TheSim:GetScreenSize()
     frame.screenWidth, frame.screenHeight = w, h
-    if target == nil or not target:IsValid() then
+    if target == nil or not target:IsValid() or w <= 0 or h <= 0 then
         frame.onScreen = false
         return
     end
@@ -175,13 +182,19 @@ local function ReadFrame(widget, frame)
     local x, y = HiBaseWidget.GetScreenPosition(pos, centerX, centerY)
     frame.target, frame.pos, frame.height = target, pos, height
     frame.onScreen = x ~= nil and x >= 0 and x <= w and y >= 0 and y <= h
+    return x, y, centerX, centerY
+end
+
+local function GetSmoothedHeight(widget, frame)
+    local height = frame.height
+    if widget.heightTarget == frame.target and widget.topHeight ~= nil then
+        height = 0.90 * widget.topHeight + 0.10 * (height or widget.topHeight)
+    end
+    return height
 end
 
 function HiHpWidget:UpdateAnchor(frame, mount)
-    local height = frame.height
-    if self.heightTarget == frame.target and self.topHeight ~= nil then
-        height = 0.75 * self.topHeight + 0.25 * (height or self.topHeight)
-    end
+    local height = GetSmoothedHeight(self, frame)
     self:SetAnchor(frame.target, frame.pos, height)
     if mount then
         mount:SetAnchor(frame.target, frame.pos, height)
@@ -211,39 +224,111 @@ local function ClampAxis(value, lower, upper)
     return math.clamp(value, lower, upper)
 end
 
+local function GetBarPositions(bar, mount, anchorX, anchorY, width, height)
+    local offset = bar:GetBarOffsetY(mount)
+    local halfWidth, bottom, top = bar.halfWidth, offset + bar.bottom, offset + bar.top
+    local mountOffset
+    if mount then
+        -- Clamp the pair as one rectangle so the bars keep their spacing.
+        mountOffset = mount:GetBarOffsetY()
+        halfWidth = math.max(halfWidth, mount.halfWidth)
+        bottom = math.min(bottom, mountOffset + mount.bottom)
+        top = math.max(top, mountOffset + mount.top)
+    end
+
+    local x = ClampAxis(anchorX, halfWidth, width - halfWidth)
+    local y = ClampAxis(anchorY, -bottom, height - top)
+    return x, y + offset, mountOffset and y + mountOffset
+end
+
 function HiHpWidget:PositionBars(mount, width, height)
     local pos = self:GetPosition()
     if pos == nil then
         return
     end
-    local offset = self:GetBarOffsetY(mount)
-    local halfWidth, bottom, top = self.halfWidth, offset + self.bottom, offset + self.top
-    local mountOffset
+    local bar = self
+    if self.fadeOpacity == 0 then
+        bar, mount = mount, nil
+    end
+    local x, y, mountY = GetBarPositions(bar, mount, pos.x, pos.y, width, height)
+    bar:SetBarPosition(x, y)
     if mount then
-        -- Clamp the pair as one rectangle so the bars keep their spacing.
-        mountOffset = mount:GetBarOffsetY()
-        local mountBottom, mountTop = mountOffset + mount.bottom, mountOffset + mount.top
-        if self.fadeOpacity > 0 then
-            halfWidth = math.max(halfWidth, mount.halfWidth)
-            bottom = math.min(bottom, mountBottom)
-            top = math.max(top, mountTop)
-        else
-            halfWidth, bottom, top = mount.halfWidth, mountBottom, mountTop
-        end
-    end
-
-    local x = ClampAxis(pos.x, halfWidth, width - halfWidth)
-    local y = ClampAxis(pos.y, -bottom, height - top)
-    if mountOffset then
-        mount:SetBarPosition(x, y + mountOffset)
-    end
-    if self.fadeOpacity > 0 then
-        self:SetBarPosition(x, y + offset)
+        mount:SetBarPosition(x, mountY)
     end
 end
 
+local function GetLaunchBarPosition(widget, frame)
+    if widget.shown then
+        -- GetPosition() returns the world projection before the screen clamp.
+        return widget:GetPositionXYZ()
+    end
+
+    -- Preview the first combat frame without advancing either widget's animation.
+    local rider = widget.riderGuid ~= 0 and HI_SETTINGS.cached_hp_widgets[widget.riderGuid]
+    local mount = HI_SETTINGS.mounts_by_rider[widget.serverGuid]
+    local height = GetSmoothedHeight(rider or widget, frame)
+    local x, y = HiBaseWidget.GetScreenPosition(frame.pos, nil, height)
+    if x == nil then
+        return
+    end
+    if rider and rider.fadeOpacity > 0 then
+        local barX, _, mountY = GetBarPositions(rider, widget, x, y, frame.screenWidth, frame.screenHeight)
+        return barX, mountY
+    end
+    if mount and mount.fadeOpacity == 0 then
+        mount = nil
+    end
+    return GetBarPositions(widget, mount, x, y, frame.screenWidth, frame.screenHeight)
+end
+
+function HiHpWidget:GetFillRight()
+    local edge = self.hpFraction > 0 and self.fillEdge or -self.fillEdge
+    return (self.hpFraction - 0.5) * (self.hpBarSizeX - BOX_INNER_PADDING) + edge
+end
+
+function HiHpWidget:GetDamageOrigin()
+    local frame = {}
+    local useBar = self.isVisibleBySettings and HI_SETTINGS:GetHealthBarOpacity() > 0
+    local target = GetVisualTarget(self)
+    if not target and not useBar then
+        target = self.target
+    end
+    local x, y, centerX, centerY = ReadFrame(target, frame)
+    if not frame.onScreen then
+        return
+    end
+
+    frame.x, frame.y = x, y
+    if useBar then
+        local barX, barY = GetLaunchBarPosition(self, frame)
+        if barX == nil then
+            return
+        end
+        frame.x = barX + self:GetFillRight()
+        frame.y = barY
+    end
+
+    -- A ridden mount shares the rider's bar layout, but its numbers follow the mount.
+    if target ~= self.target then
+        frame.target = self.target
+        frame.pos = self.target:GetPosition()
+        centerX, centerY = HiBaseWidget.GetVisualFrame(self.target)
+        x, y = HiBaseWidget.GetScreenPosition(frame.pos, centerX, centerY)
+        if x == nil then
+            return
+        end
+    end
+    frame.centerX, frame.centerY = centerX, centerY
+    frame.offset = Vector3(frame.x - x, frame.y - y, 0)
+    return frame
+end
+
 function HiHpWidget:SetImageTint(tint)
-    self.box:SetTint(tint[1], tint[2], tint[3], tint[4] * self.fadeOpacity * HI_SETTINGS:GetHealthBarOpacity())
+    local alpha = tint[4] * self.fadeOpacity * HI_SETTINGS:GetHealthBarOpacity()
+    self.box:SetTint(tint[1], tint[2], tint[3], alpha)
+    if self.damageIndicator then
+        self.damageIndicator:SetTint(tint[1] * DAMAGE_INDICATOR_COLOUR_MULTIPLIER, tint[2] * DAMAGE_INDICATOR_COLOUR_MULTIPLIER, tint[3] * DAMAGE_INDICATOR_COLOUR_MULTIPLIER, alpha)
+    end
 end
 
 function HiHpWidget:SetTarget(target)
@@ -282,8 +367,84 @@ local function FormatHp(value)
     return tostring(value > 0 and math.max(1, math.floor(value)) or 0)
 end
 
-function HiHpWidget:UpdateHp(hp, maxHp, force)
+function HiHpWidget:StartDamageIndicator(fraction)
+    if not self.damageIndicator then
+        self.damageIndicator = self:AddChild(Image("images/global.xml", "square.tex"))
+        self.damageIndicator:SetHRegPoint(ANCHOR_LEFT)
+        self:SetImageTint(HI_SETTINGS:GetColour(self.state))
+        self.text:MoveToFront()
+    end
+
+    -- Keep the visible right edge on a second hit, even after healing or shrinking.
+    local right = self.hpFraction
+    if self.damageElapsed then
+        right = math.min(1, right + self.damageFraction * self.damageScale)
+    end
+    self.damageFraction = right - fraction
+    self.damageScale = 1
+    self.damageElapsed = 0
+end
+
+function HiHpWidget:StopDamageIndicator()
+    self.damageElapsed = nil
+    self.damageFraction = nil
+    self.damageScale = nil
+    self.damageIndicator:Hide()
+end
+
+function HiHpWidget:ResizeDamageIndicator()
+    local innerWidth = self.hpBarSizeX - BOX_INNER_PADDING
+    -- At zero HP both fixed edges of the fill disappear with it.
+    local edges = self.hpFraction == 0 and 2 * self.fillEdge or 0
+    local width = (innerWidth * self.damageFraction + edges) * self.damageScale
+    -- Clip only the rendered width. Healing keeps the original animation curve.
+    width = math.min(width, innerWidth * (1 - self.hpFraction) + edges)
+    self.damageIndicator:SetSize(width, self.hpBarSizeY - BOX_INNER_PADDING + 2 * self.fillEdge)
+end
+
+function HiHpWidget:PositionDamageIndicator()
+    if self.hpFraction == 1 then
+        self.damageIndicator:Hide()
+        return
+    end
+    self.damageIndicator:SetPosition(self:GetFillRight(), 0)
+    self:ResizeDamageIndicator()
+    if not self.damageIndicator.shown then
+        self.damageIndicator:Show()
+    end
+end
+
+function HiHpWidget:UpdateDamageIndicator(dt)
+    self.damageElapsed = self.damageElapsed + dt
+    local t = self.damageElapsed - DAMAGE_INDICATOR_HOLD_TIME
+    if t <= 0 then
+        return
+    end
+    local duration = DAMAGE_INDICATOR_SHRINK_TIME
+    -- Accumulated frame times can fall just short of the deadline.
+    if t >= duration - 1e-9 then
+        self:StopDamageIndicator()
+        return
+    end
+    self.damageScale = easing.inCubic(t, 1, -1, duration)
+    if self.damageIndicator.shown then
+        self:ResizeDamageIndicator()
+    end
+end
+
+function HiHpWidget:UpdateHp(hp, maxHp, force, showDelta)
+    local hpChanged = hp ~= self.hp
     local maxHpChanged = maxHp ~= self.maxHp
+    local fraction = maxHp > 0 and math.clamp(hp / maxHp, 0, 1) or 0
+    -- Resyncs, revivals and new maximums establish a fresh baseline.
+    local resetIndicator = maxHpChanged or (hpChanged and (not showDelta or self.hp <= 0))
+    if not resetIndicator and fraction < self.hpFraction then
+        self:StartDamageIndicator(fraction)
+    elseif resetIndicator and self.damageElapsed then
+        self:StopDamageIndicator()
+    end
+    self.hpFraction = fraction
+
     local scaleChanged = self.appliedScale ~= self.widgetScale
     if maxHpChanged or scaleChanged then
         local x, y, textSize = GetScaledValues(maxHp, self.widgetScale)
@@ -299,7 +460,7 @@ function HiHpWidget:UpdateHp(hp, maxHp, force)
         end
     end
 
-    local textChanged = hp ~= self.hp or maxHpChanged or force
+    local textChanged = hpChanged or maxHpChanged or force
     if textChanged then
         -- Don't update this if it is health initialization
         if self.maxHp and self.maxHp > 0 then
@@ -313,18 +474,22 @@ function HiHpWidget:UpdateHp(hp, maxHp, force)
         end
         self.text:SetString(resultString)
     end
+
+    local innerWidth = self.hpBarSizeX - BOX_INNER_PADDING
+    local hpBarFillerSizeX = innerWidth * fraction
+    if self.damageElapsed and (hpChanged or scaleChanged) then
+        self:PositionDamageIndicator()
+    end
     if textChanged or scaleChanged then
         self:UpdateBounds()
     end
 
-    local fraction = maxHp > 0 and math.clamp(hp / maxHp, 0, 1) or 0
     if fraction == 0 then
         self.box:Hide()
         return
     end
     self.box:Show()
-    local hpBarFillerSizeX = (self.hpBarSizeX - BOX_INNER_PADDING) * fraction
-    self.box:SetPosition((BOX_INNER_PADDING - self.hpBarSizeX + hpBarFillerSizeX) * 0.5, 0, 0)
+    self.box:SetPosition((hpBarFillerSizeX - innerWidth) * 0.5, 0, 0)
     self.box:SetSize(hpBarFillerSizeX, self.hpBarSizeY - BOX_INNER_PADDING)
 end
 
@@ -394,7 +559,7 @@ function HiHpWidget:IsVisibleByLogic()
         return false
     end
 
-    if self.showOnlyInCombat then
+    if self.showOnlyInCombat and not self.damageElapsed then
         local showOutOfCombat = (self.state == STATE_PLAYER and self.showPlayersOutOfCombat)
             or (self.state == STATE_FRIEND and self.showAlliesOutOfCombat)
         if not showOutOfCombat and self.LastShowHpActionTs + self.hideHpTimeout < GetTime()
@@ -412,7 +577,7 @@ function HiHpWidget:ShouldShow(frame)
     end
     frame = frame or {}
     if frame.onScreen == nil then
-        ReadFrame(self, frame)
+        ReadFrame(GetVisualTarget(self), frame)
     end
     return frame.onScreen
 end
@@ -433,6 +598,13 @@ function HiHpWidget:UpdateFade(dt, frame)
 end
 
 function HiHpWidget:UpdateBars(dt, mount)
+    if self.damageElapsed then
+        self:UpdateDamageIndicator(dt)
+    end
+    if mount and mount.damageElapsed then
+        mount:UpdateDamageIndicator(dt)
+    end
+
     -- The first eligible bar reads the current frame for both widgets.
     local frame = self.frame
     self:UpdateFade(dt, frame)
@@ -444,7 +616,7 @@ function HiHpWidget:UpdateBars(dt, mount)
     local draw = self.fadeOpacity > 0 or visibleMount ~= nil
     if draw and frame.onScreen == nil then
         -- A fading bar still needs its position after failing the visibility checks.
-        ReadFrame(self, frame)
+        ReadFrame(GetVisualTarget(self), frame)
     end
     if frame.pos then
         -- Keep smoothing even when the frame centre is outside the screen.

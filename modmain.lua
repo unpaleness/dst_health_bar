@@ -77,8 +77,14 @@ local function HiClientTrySpawnDamageWidget(inst, delta)
     local root = GetOverlayRoot()
     if root and IsActiveTarget(inst) and not inst._hiIsInInventoryReplicated:value()
         and GLOBAL.CanEntitySeeTarget(GLOBAL.ThePlayer, inst) then
-        local widget = root:AddChild(HiDamageWidget(delta))
-        widget:SetTarget(inst)
+        local bar = inst._hiHpWidget
+        if not bar or bar.parent ~= root then
+            bar = HiClientTryCreateHpWidget(inst)
+        end
+        local origin = bar and bar:GetDamageOrigin()
+        if origin then
+            root:AddChild(HiDamageWidget(delta)):SetOrigin(origin)
+        end
     end
 end
 
@@ -101,13 +107,15 @@ local function HiClientSyncHealth(inst, showDelta)
     end
 
     if showDelta and inst._hiCurrentHealth > 0 and hp ~= inst._hiCurrentHealth then
+        -- Capture the old fill edge before updating the HP bar.
         HiClientTrySpawnDamageWidget(inst, hp - inst._hiCurrentHealth)
+        widget = inst._hiHpWidget
     end
     inst._hiCurrentHealth = hp
     inst._hiMaxHealth = maxHp
 
     if widget and (widget.hp ~= hp or widget.maxHp ~= maxHp) then
-        widget:UpdateHp(hp, maxHp)
+        widget:UpdateHp(hp, maxHp, false, showDelta)
     end
     if hp <= 0 then
         HiClientTryRemoveHpWidget(inst)

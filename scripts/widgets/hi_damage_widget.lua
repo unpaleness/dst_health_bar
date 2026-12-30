@@ -8,6 +8,24 @@ local COLOR_DAMAGE = {1, 0, 0, 1}
 local COLOR_HEAL = {0, 1, 0, 1}
 local FONT_SIZE_MAX = 50
 local FONT_SIZE_MIN = 10
+local EDGE_FRACTION = 0.1
+
+-- Rows run from the top down. The middle-left range crosses 360 degrees.
+local ANGLES = {
+    { { 270, 360 }, { 180, 360 }, { 180, 270 } },
+    { { 270, 450 }, {   0, 360 }, {  90, 270 } },
+    { {   0,  90 }, {   0, 180 }, {  90, 180 } },
+}
+
+local function GetDirection(origin)
+    local x = origin.x / origin.screenWidth
+    local y = origin.y / origin.screenHeight
+    local col = x <= EDGE_FRACTION and 1 or x >= 1 - EDGE_FRACTION and 3 or 2
+    local row = y >= 1 - EDGE_FRACTION and 1 or y <= EDGE_FRACTION and 3 or 2
+    local range = ANGLES[row][col]
+    local angle = math.rad(range[1] + math.random() * (range[2] - range[1]))
+    return Vector3(math.cos(angle), math.sin(angle), 0)
+end
 
 local function GetFontSize(value)
     local cap_min = 1
@@ -24,9 +42,6 @@ local HiDamageWidget = Class(HiBaseWidget, function(self, hp_diff)
     HiBaseWidget._ctor(self, "HiDamageWidget")
     self.time = 0
 
-    local random_angle = math.random() * math.pi
-    self.direction = Vector3(math.cos(random_angle), math.sin(random_angle), 0)
-
     local formatted_hp_diff = math.max(1, math.floor(math.abs(hp_diff) + 0.5))
     local hp_diff_string = tostring(formatted_hp_diff)
     local value_color = COLOR_DAMAGE
@@ -39,10 +54,14 @@ local HiDamageWidget = Class(HiBaseWidget, function(self, hp_diff)
     self:SetFadeAlpha(HI_SETTINGS:GetDamageNumberOpacity())
 end)
 
-function HiDamageWidget:SetTarget(target)
-    -- Snapshot the hit frame, independent of the HP bar and subsequent poses.
-    self.centerX, self.topHeight = HiBaseWidget.GetVisualFrame(target)
-    HiBaseWidget.SetTarget(self, target)
+function HiDamageWidget:SetOrigin(origin)
+    self.target = origin.target
+    self.targetLastPosition = origin.pos
+    self.centerX, self.topHeight = origin.centerX, origin.centerY
+    self.offset = origin.offset
+    self.direction = GetDirection(origin)
+    self:SetPosition(origin.x, origin.y, 0)
+    self:Show()
 end
 
 function HiDamageWidget:OnUpdate(dt)
