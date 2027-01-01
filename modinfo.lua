@@ -1,13 +1,13 @@
 name = "Health indicators"
 description = [[
-Version: 0.0.30
+Version: 0.0.31
 Features:
 - health bars with dynamic colour coding
 - damage indicators
 - in-game settings
 ]]
 author = "unpaleness"
-version = "0.0.30"
+version = "0.0.31"
 
 steam_description = [[
 [b]A very base health and damage indicators[/b]
