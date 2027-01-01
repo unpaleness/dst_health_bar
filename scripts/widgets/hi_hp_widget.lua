@@ -38,26 +38,18 @@ local SHOW_ON_MOUSE_OVER = 5
 local FONT_SIZE_MAX = 50
 local FONT_SIZE_MIN = 10
 
-local function GetHpWidgetState(target)
-    if target == nil then
-        return STATE_NEUTRAL
-    end
+local function GetHpWidgetState(target, combatTarget)
     if target:HasTag("player") then
         return STATE_PLAYER
     end
-    local playerGuid = ThePlayer and ThePlayer._hiServerGuidReplicated:value() or 0
-    local combatTargetGuid = target._hiCombatTargetGuidReplicated:value()
-    if combatTargetGuid == playerGuid then
+    if ThePlayer and combatTarget == ThePlayer then
         return STATE_HOSTILE
     end
-    if target._hiIsBeingDomesticatedReplicated:value() then
+    if target._hiIsBeingDomesticatedReplicated:value() or target:HasTag("companion") then
         return STATE_FRIEND
     end
-    if target:HasTag("companion") then
-        return STATE_FRIEND
-    end
-    local followTargetGuid = target._hiFollowTargetGuidReplicated:value()
-    if followTargetGuid == playerGuid then
+    local follower = target.replica and target.replica.follower
+    if ThePlayer and follower and follower:GetLeader() == ThePlayer then
         return STATE_FRIEND
     end
 
@@ -113,6 +105,13 @@ function HiHpWidget:HasShowHpAction()
     return self.isAttacking or (self.isHovered and self.showOnMouseOver)
 end
 
+function HiHpWidget:SetHovered(hovered)
+    self.isHovered = hovered
+    if hovered and self.showOnMouseOver then
+        self:StartUpdating()
+    end
+end
+
 function HiHpWidget:ResetHeight()
     self:SetAnchor(nil, nil, nil)
     if self.shown then
@@ -132,7 +131,12 @@ function HiHpWidget:SetRiderGuid(guid)
     self.riderGuid = guid
     if guid ~= 0 then
         mounts[guid] = self
+        local rider = HI_SETTINGS.cached_hp_widgets[guid]
+        if rider then
+            rider:StartUpdating()
+        end
     end
+    self:StartUpdating()
 end
 
 function HiHpWidget:UpdateBounds()
@@ -265,7 +269,7 @@ local function GetLaunchBarPosition(widget, frame)
 
     -- Preview the first combat frame without advancing either widget's animation.
     local rider = widget.riderGuid ~= 0 and HI_SETTINGS.cached_hp_widgets[widget.riderGuid]
-    local mount = HI_SETTINGS.mounts_by_rider[widget.serverGuid]
+    local mount = HI_SETTINGS.mounts_by_rider[widget.targetGuid]
     local height = GetSmoothedHeight(rider or widget, frame)
     local x, y = HiBaseWidget.GetScreenPosition(frame.pos, nil, height)
     if x == nil then
@@ -337,9 +341,10 @@ function HiHpWidget:SetImageTint(tint)
 end
 
 function HiHpWidget:SetTarget(target)
-    self.serverGuid = target._hiServerGuidReplicated:value()
+    self.targetGuid = target.GUID
     self.isInInventory = target._hiIsInInventoryReplicated:value()
-    self:SetRiderGuid(target._hiCurrentRiderGuidReplicated:value())
+    local rider = target._hiRider:value()
+    self:SetRiderGuid(rider and rider.GUID or 0)
     self:ResetHeight()
     self.isBoss = target:HasTag("epic")
     self.isStructure = target:HasTag("structure")
@@ -351,10 +356,12 @@ end
 function HiHpWidget:InitRemoving()
     self.isHovered = false
     self.isToRemove = true
+    self:StartUpdating()
 end
 
 function HiHpWidget:CancelRemoving()
     self.isToRemove = false
+    self:StartUpdating()
 end
 
 function HiHpWidget:Kill()
@@ -362,8 +369,8 @@ function HiHpWidget:Kill()
     if self.target and self.target._hiHpWidget == self then
         self.target._hiHpWidget = nil
     end
-    if HI_SETTINGS.cached_hp_widgets[self.serverGuid] == self then
-        HI_SETTINGS.cached_hp_widgets[self.serverGuid] = nil
+    if HI_SETTINGS.cached_hp_widgets[self.targetGuid] == self then
+        HI_SETTINGS.cached_hp_widgets[self.targetGuid] = nil
     end
     self._base.Kill(self)
 end
@@ -467,8 +474,9 @@ function HiHpWidget:UpdateHp(hp, maxHp, force, showDelta)
 
     local textChanged = hpChanged or maxHpChanged or force
     if textChanged then
-        -- Don't update this if it is health initialization
-        if self.maxHp and self.maxHp > 0 then
+        self:StartUpdating()
+        -- A settings refresh must not count as combat.
+        if (hpChanged or maxHpChanged) and self.maxHp and self.maxHp > 0 then
             self.LastShowHpActionTs = GetTime()
         end
         self.hp = hp
@@ -498,18 +506,30 @@ function HiHpWidget:UpdateHp(hp, maxHp, force, showDelta)
     self.box:SetSize(hpBarFillerSizeX, self.hpBarSizeY - BOX_INNER_PADDING)
 end
 
-function HiHpWidget:ReadTargetState()
-    local combatTargetGuid = self.target ~= nil and self.target._hiCombatTargetGuidReplicated:value() or 0
-    self.isAttacking = combatTargetGuid ~= 0
-    self.isGhost = self.target ~= nil and self.target._hiIsGhostReplicated:value() or false
-
-    self.state = GetHpWidgetState(self.target)
-    self.isVisibleBySettings = self:GetVisibilityBySettings()
-end
-
 function HiHpWidget:UpdateState()
-    self:ReadTargetState()
-    self:SetImageTint(HI_SETTINGS:GetColour(self.state))
+    local target = self.target
+    if self.isToRemove or not target or not target:IsValid() then
+        return
+    end
+
+    local combat = target.replica and target.replica.combat
+    local combatTarget = combat and combat:GetTarget()
+    -- The target can be outside this client's replication range.
+    local attacking = combatTarget ~= nil or target._hiInCombat:value()
+    local ghost = target:HasTag("playerghost")
+    local previousState = self.state
+    self.state = GetHpWidgetState(target, combatTarget)
+    local visible = self:GetVisibilityBySettings()
+    if self.state ~= previousState or attacking ~= self.isAttacking
+        or ghost ~= self.isGhost or visible ~= self.isVisibleBySettings then
+        self.isAttacking = attacking
+        self.isGhost = ghost
+        self.isVisibleBySettings = visible
+        if self.state ~= previousState then
+            self:SetImageTint(HI_SETTINGS:GetColour(self.state))
+        end
+        self:StartUpdating()
+    end
 end
 
 function HiHpWidget:UpdateOpacity()
@@ -519,6 +539,7 @@ function HiHpWidget:UpdateOpacity()
 end
 
 function HiHpWidget:ReadSettings()
+    self.hasVisibleParts = HI_SETTINGS:GetHealthBarOpacity() > 0 or HI_SETTINGS:GetHealthNumberOpacity() > 0
     self.showOnlyInCombat = HI_SETTINGS:GetOtherOption(SHOW_ONLY_IN_COMBAT)
     self.showPlayersOutOfCombat = HI_SETTINGS:GetOtherOption(SHOW_PLAYERS_OUT_OF_COMBAT)
     self.showAlliesOutOfCombat = HI_SETTINGS:GetOtherOption(SHOW_ALLIES_OUT_OF_COMBAT)
@@ -530,7 +551,7 @@ end
 
 function HiHpWidget:ApplySettings()
     self:ReadSettings()
-    self:ReadTargetState()
+    self:UpdateState()
     self:UpdateOpacity()
     self:UpdateHp(self.hp, self.maxHp, true)
 end
@@ -559,8 +580,9 @@ function HiHpWidget:GetVisibilityBySettings()
     end
 end
 
-function HiHpWidget:IsVisibleByLogic()
-    if self.target == nil or self.isGhost or self.isInInventory then
+function HiHpWidget:CanShow()
+    if self.isToRemove or not self.hasVisibleParts or not self.isVisibleBySettings
+        or not self.target or self.isGhost or self.isInInventory then
         return false
     end
 
@@ -573,32 +595,36 @@ function HiHpWidget:IsVisibleByLogic()
         end
     end
 
-    return CanEntitySeeTarget(ThePlayer, self.target)
-end
-
-function HiHpWidget:ShouldShow(frame)
-    if self.isToRemove or not self.isVisibleBySettings or not self:IsVisibleByLogic() then
-        return false
-    end
-    frame = frame or {}
-    if frame.onScreen == nil then
-        ReadFrame(GetVisualTarget(self), frame)
-    end
-    return frame.onScreen
+    return true
 end
 
 function HiHpWidget:UpdateFade(dt, frame)
     if self:HasShowHpAction() then
         self.LastShowHpActionTs = GetTime()
     end
-    local visible = self:ShouldShow(frame)
+    local eligible = self:CanShow()
+    local visible = eligible and CanEntitySeeTarget(ThePlayer, self.target)
+    if visible then
+        if frame.onScreen == nil then
+            ReadFrame(GetVisualTarget(self), frame)
+        end
+        visible = frame.onScreen
+    end
     if (visible and self.fadeOpacity < 1) or (not visible and self.fadeOpacity > 0) then
         local step = dt / self.fadeAnimationTime
         self.fadeOpacity = math.clamp(self.fadeOpacity + (visible and step or -step), 0, 1)
         self:UpdateOpacity()
     end
-    if self.fadeOpacity == 0 and self.shown then
-        self:Hide()
+    if self.fadeOpacity == 0 then
+        if self.shown then
+            self:Hide()
+        end
+        -- Camera movement and lighting can reveal an eligible bar without an event.
+        -- Keep paired bars on the same frame schedule until they separate.
+        if not eligible and not self.isToRemove and not self.damageElapsed
+            and self.riderGuid == 0 and not HI_SETTINGS.mounts_by_rider[self.targetGuid] then
+            self:StopUpdating()
+        end
     end
 end
 
@@ -661,8 +687,8 @@ function HiHpWidget:OnUpdate(dt)
             return
         end
     end
-    local mount = mounts[self.serverGuid]
-    if mount and widgets[self.serverGuid] == self then
+    local mount = mounts[self.targetGuid]
+    if mount and widgets[self.targetGuid] == self then
         mount.updatedByPartner = true
         self:UpdateBars(dt, mount)
     else

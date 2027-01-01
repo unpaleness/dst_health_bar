@@ -27,7 +27,7 @@ end
 local function IsActiveTarget(inst)
     -- A mounted beefalo enters limbo on the host but still needs its HP widget.
     return inst:IsValid() and not inst:IsAsleep()
-        and (not inst:HasTag("INLIMBO") or inst._hiCurrentRiderGuidReplicated:value() ~= 0)
+        and (not inst:HasTag("INLIMBO") or inst._hiRider:value() ~= nil)
 end
 
 local function HiClientTryCreateHpWidget(inst, reactivate)
@@ -42,11 +42,13 @@ local function HiClientTryCreateHpWidget(inst, reactivate)
         widget = nil
     end
     local settings = GLOBAL.HI_SETTINGS
-    local serverGuid = inst._hiServerGuidReplicated:value()
+    -- Both sides of a rider/mount pair are local entities on this client.
+    local guid = inst.GUID
     if widget then
-        if reactivate and settings.cached_hp_widgets[serverGuid] == widget then
+        if reactivate and settings.cached_hp_widgets[guid] == widget then
             widget:CancelRemoving()
-            widget:SetRiderGuid(inst._hiCurrentRiderGuidReplicated:value())
+            local rider = inst._hiRider:value()
+            widget:SetRiderGuid(rider and rider.GUID or 0)
             widget.isInInventory = inst._hiIsInInventoryReplicated:value()
             widget:UpdateState()
         end
@@ -56,7 +58,7 @@ local function HiClientTryCreateHpWidget(inst, reactivate)
     widget = root:AddChild(HiHpWidget(inst._hiCurrentHealth, inst._hiMaxHealth))
     widget:SetTarget(inst)
     inst._hiHpWidget = widget
-    settings.cached_hp_widgets[serverGuid] = widget
+    settings.cached_hp_widgets[guid] = widget
     return widget
 end
 
@@ -74,8 +76,11 @@ local function HiClientTryRemoveHpWidget(inst)
 end
 
 local function HiClientTrySpawnDamageWidget(inst, delta)
+    if GLOBAL.HI_SETTINGS:GetDamageNumberOpacity() <= 0 then
+        return
+    end
     local root = GetOverlayRoot()
-    if root and IsActiveTarget(inst) and not inst._hiIsInInventoryReplicated:value()
+    if root and IsActiveTarget(inst) and not inst:HasTag("playerghost") and not inst._hiIsInInventoryReplicated:value()
         and GLOBAL.CanEntitySeeTarget(GLOBAL.ThePlayer, inst) then
         local bar = inst._hiHpWidget
         if not bar or bar.parent ~= root then
@@ -135,7 +140,7 @@ local function HiClientOnPlayerActivated(_, player)
     -- Widget creation adds entities to Ents, so finish iterating before creating any.
     local targets = {}
     for _, inst in GLOBAL.pairs(GLOBAL.Ents) do
-        if inst._hiInitializedLocal and IsActiveTarget(inst)
+        if inst._hiMaxHealthReplicated and IsActiveTarget(inst)
             and inst._hiCurrentHealthReplicated:value() > 0 and inst._hiMaxHealthReplicated:value() > 0 then
             targets[#targets + 1] = inst
         end
@@ -166,14 +171,14 @@ local function HiClientOnEntityPassive(inst)
     HiClientTryRemoveHpWidget(inst)
 end
 
-local function HiClientOnCurrentRiderGuidDirty(inst)
+local function HiClientOnRiderDirty(inst)
     if not HiClientTryCreateHpWidget(inst, true) then
         HiClientTryRemoveHpWidget(inst)
     end
 end
 
 local function HiClientOnEnterLimbo(inst)
-    if inst._hiCurrentRiderGuidReplicated:value() == 0 then
+    if inst._hiRider:value() == nil then
         HiClientOnEntityPassive(inst)
     end
 end
@@ -181,14 +186,14 @@ end
 local function HiClientOnMouseOver(inst)
     local widget = HiClientTryCreateHpWidget(inst)
     if widget ~= nil then
-        widget.isHovered = true
+        widget:SetHovered(true)
     end
 end
 
 local function HiClientOnMouseOut(inst)
     -- Mouseout may arrive after the target has already entered limbo.
     if inst._hiHpWidget then
-        inst._hiHpWidget.isHovered = false
+        inst._hiHpWidget:SetHovered(false)
     end
 end
 
@@ -202,43 +207,31 @@ end
 
 -- Server methods
 
-local function HiServerOnStartFollowing(inst, data)
-    local leader = data.leader
-    inst._hiFollowTargetGuidReplicated:set(leader ~= nil and leader._hiServerGuidReplicated:value() or 0)
-end
-
-local function HiServerOnStopFollowing(inst)
-    inst._hiFollowTargetGuidReplicated:set(0)
-end
-
-local function HiServerOnRiderChange(inst, data)
-    if data and data.newrider then
-        inst._hiCurrentRiderGuidReplicated:set(data.newrider._hiServerGuidReplicated:value())
-    else
-        inst._hiCurrentRiderGuidReplicated:set(0)
+local function SetChanged(variable, value)
+    if variable:value() ~= value then
+        variable:set(value)
     end
 end
 
-local function HiServerOnInInventoryChange(inst)
-    local intentoryItemComponent = inst.components.inventoryitem
-    if intentoryItemComponent ~= nil then
-        inst._hiIsInInventoryReplicated:set(intentoryItemComponent.owner ~= nil)
-    end
+local function SyncRider(inst)
+    local rideable = inst.components.rideable
+    SetChanged(inst._hiRider, rideable and rideable:GetRider() or nil)
 end
 
-local function HiServerOnDomesticationChange(inst, data)
-    if data == nil then
-        return
-    end
-    local old = data.old and data.old or 0
-    local new = data.new and data.new or 0
-    if old ~= new then
-        inst._hiIsBeingDomesticatedReplicated:set(new > 0)
-    end
+local function SyncInventory(inst)
+    local item = inst.components.inventoryitem
+    SetChanged(inst._hiIsInInventoryReplicated, item ~= nil and item.owner ~= nil)
 end
 
-local function HiServerOnChangeGhost(inst)
-    inst._hiIsGhostReplicated:set(inst:HasTag("playerghost"))
+local function SyncDomestication(inst)
+    local domesticatable = inst.components.domesticatable
+    SetChanged(inst._hiIsBeingDomesticatedReplicated, domesticatable ~= nil and domesticatable.domestication > 0)
+end
+
+local function SyncCombat(inst)
+    -- The native target can be outside a client's replication range.
+    local combat = inst.components.combat
+    SetChanged(inst._hiInCombat, combat ~= nil and combat.target ~= nil)
 end
 
 local function HiServerSyncCurrentHealth(health, force)
@@ -256,10 +249,7 @@ local function HiServerSyncCurrentHealth(health, force)
 end
 
 local function HiServerSyncMaxHealth(health)
-    local replicated = health.inst._hiMaxHealthReplicated
-    if health.maxhealth ~= replicated:value() then
-        replicated:set(health.maxhealth)
-    end
+    SetChanged(health.inst._hiMaxHealthReplicated, health.maxhealth)
 end
 
 -- The replica can outlive its component. Look up the current component after
@@ -272,48 +262,19 @@ local function SyncAfterHealthSet(inst, sync, ...)
     return ...
 end
 
-local function HiServerProcessHealthComponent(health)
-    local replica = health.inst.replica.health
-    if not replica._hiHealthHooked then
-        -- DST calls these setters even for direct writes to currenthealth and maxhealth.
-        local setCurrent = replica.SetCurrent
-        local setMax = replica.SetMax
-        replica.SetCurrent = function(self, ...)
-            return SyncAfterHealthSet(self.inst, HiServerSyncCurrentHealth, setCurrent(self, ...))
-        end
-        replica.SetMax = function(self, ...)
-            return SyncAfterHealthSet(self.inst, HiServerSyncMaxHealth, setMax(self, ...))
-        end
-        replica._hiHealthHooked = true
+local function HookHealthSetters(replica)
+    -- DST calls these setters even for direct writes to currenthealth and maxhealth.
+    local setCurrent = replica.SetCurrent
+    local setMax = replica.SetMax
+    replica.SetCurrent = function(self, ...)
+        return SyncAfterHealthSet(self.inst, HiServerSyncCurrentHealth, setCurrent(self, ...))
     end
-    HiServerSyncMaxHealth(health)
-    HiServerSyncCurrentHealth(health, true)
-end
-
-local function HiServerOnCombatTargetChanged(inst)
-    -- droppedtarget carries the previous target, so read the component instead.
-    local combat = inst.components.combat
-    local target = combat and combat.target
-    local guid = target and target.GUID or 0
-    if inst._hiCombatTargetGuidReplicated:value() ~= guid then
-        inst._hiCombatTargetGuidReplicated:set(guid)
+    replica.SetMax = function(self, ...)
+        return SyncAfterHealthSet(self.inst, HiServerSyncMaxHealth, setMax(self, ...))
     end
 end
 
-local function HiServerOnHealthRemoved(inst)
-    if inst.components.health then
-        return
-    end
-    -- Clear the maximum first so the client can distinguish removal from death.
-    if inst._hiMaxHealthReplicated:value() ~= 0 then
-        inst._hiMaxHealthReplicated:set(0)
-    end
-    if inst._hiCurrentHealthReplicated:value() ~= 0 then
-        inst._hiCurrentHealthReplicated:set(0)
-    end
-end
-
-local function SyncAfterComponentRemoval(inst, sync, ...)
+local function SyncAfterComponentMethod(inst, sync, ...)
     if inst:IsValid() then
         sync(inst)
     end
@@ -328,40 +289,99 @@ local function HookComponentRemoval(component, sync)
     end
     local onRemove = component.OnRemoveFromEntity or function() end
     component.OnRemoveFromEntity = function(self, ...)
-        return SyncAfterComponentRemoval(self.inst, sync, onRemove(self, ...))
+        return SyncAfterComponentMethod(self.inst, sync, onRemove(self, ...))
     end
     component._hiRemovalHooked = true
 end
 
--- Component post-inits can run before the prefab post-init.
-local function InitPrefab(inst)
-    if not inst or inst._hiInitializedLocal then
+-- A creature can gain or lose health before or after any of these components.
+-- Install each listener only while both components are present.
+local states = {
+    combat = { sync = SyncCombat, events = { "newcombattarget", "droppedtarget" } },
+    inventoryitem = { sync = SyncInventory, events = { "onputininventory", "exitlimbo", "ondropped" } },
+    rideable = { sync = SyncRider, events = { "riderchanged" } },
+    domesticatable = { sync = SyncDomestication, events = { "domesticationdelta" } },
+}
+
+local function StopWatching(inst, state)
+    for _, event in GLOBAL.ipairs(state.events) do
+        inst:RemoveEventCallback(event, state.sync)
+    end
+end
+
+local function OnDomesticationLoaded(inst)
+    if inst.components.health then
+        SyncDomestication(inst)
+    end
+end
+
+local function WatchState(inst, component, state)
+    -- Another mod's post-init can add the second component inside the first.
+    if component._hiWatching then
         return
     end
-    inst._hiInitializedLocal = true
+    component._hiWatching = true
+    if not component._hiRemovalHooked then
+        HookComponentRemoval(component, state.onRemove)
+        if state.sync == SyncDomestication and component.OnLoad then
+            -- OnLoad restores domestication directly, without a domesticationdelta.
+            local onLoad = component.OnLoad
+            component.OnLoad = function(self, ...)
+                return SyncAfterComponentMethod(self.inst, OnDomesticationLoaded, onLoad(self, ...))
+            end
+        end
+    end
+    for _, event in GLOBAL.ipairs(state.events) do
+        inst:ListenForEvent(event, state.sync)
+    end
+    state.sync(inst)
+end
 
-    inst._hiServerGuidReplicated = GLOBAL.net_int(inst.GUID, "_hiServerGuidReplicated", "hiOnServerGuidDirty")
-    inst._hiServerGuidReplicated:set(inst.GUID)
+for name, state in GLOBAL.pairs(states) do
+    state.onRemove = function(inst)
+        if inst.components.health and not inst.components[name] then
+            StopWatching(inst, state)
+            state.sync(inst)
+        end
+    end
+    AddComponentPostInit(name, function(component, inst)
+        if GLOBAL.TheWorld.ismastersim and inst.components.health then
+            WatchState(inst, component, state)
+        end
+    end)
+end
+
+local function HiServerOnHealthRemoved(inst)
+    if inst.components.health then
+        return
+    end
+    for name, state in GLOBAL.pairs(states) do
+        if inst.components[name] then
+            StopWatching(inst, state)
+            inst.components[name]._hiWatching = nil
+        end
+    end
+    -- Clear the maximum first so clients can distinguish removal from death.
+    SetChanged(inst._hiMaxHealthReplicated, 0)
+    SetChanged(inst._hiCurrentHealthReplicated, 0)
+    SetChanged(inst._hiInCombat, false)
+    SetChanged(inst._hiRider, nil)
+    SetChanged(inst._hiIsBeingDomesticatedReplicated, false)
+    SetChanged(inst._hiIsInInventoryReplicated, false)
+end
+
+-- DST constructs the same replica for _health and prereplicated __health on
+-- both peers. Its lifetime spans removal and re-addition of the component.
+AddClassPostConstruct("components/health_replica", function(replica, inst)
     inst._hiCurrentHealthReplicated = GLOBAL.net_float(inst.GUID, "_hiCurrentHealthReplicated", "hiOnCurrentHealthDirty")
     inst._hiMaxHealthReplicated = GLOBAL.net_float(inst.GUID, "_hiMaxHealthReplicated", "hiOnMaxHealthDirty")
-    inst._hiCombatTargetGuidReplicated = GLOBAL.net_int(inst.GUID, "_hiCombatTargetGuidReplicated", "hiOnCombatTargetDirty")
-    inst._hiFollowTargetGuidReplicated = GLOBAL.net_int(inst.GUID, "_hiFollowTargetGuidReplicated", "hiOnFollowTargetDirty")
-    inst._hiCurrentRiderGuidReplicated = GLOBAL.net_int(inst.GUID, "_hiCurrentRiderGuidReplicated", "hiOnCurrentRiderGuidDirty")
+    inst._hiInCombat = GLOBAL.net_bool(inst.GUID, "_hiInCombat", "hiOnCombatDirty")
+    inst._hiRider = GLOBAL.net_entity(inst.GUID, "_hiRider", "hiOnRiderDirty")
     inst._hiIsInInventoryReplicated = GLOBAL.net_bool(inst.GUID, "_hiIsInInventoryReplicated", "hiOnIsInInventoryDirty")
     inst._hiIsBeingDomesticatedReplicated = GLOBAL.net_bool(inst.GUID, "_hiIsBeingDomesticatedReplicated", "hiOnIsBeingDomesticatedDirty")
-    inst._hiIsGhostReplicated = GLOBAL.net_bool(inst.GUID, "_hiIsGhostReplicated", "hiOnIsGhostDirty")
-    inst._hiIsGhostReplicated:set(inst:HasTag("playerghost"))
 
     if GLOBAL.TheWorld.ismastersim then
-        inst:ListenForEvent("startfollowing", HiServerOnStartFollowing)
-        inst:ListenForEvent("stopfollowing", HiServerOnStopFollowing)
-        inst:ListenForEvent("riderchanged", HiServerOnRiderChange)
-        inst:ListenForEvent("onputininventory", HiServerOnInInventoryChange)
-        inst:ListenForEvent("exitlimbo", HiServerOnInInventoryChange)
-        inst:ListenForEvent("ondropped", HiServerOnInInventoryChange)
-        inst:ListenForEvent("domesticationdelta", HiServerOnDomesticationChange)
-        inst:ListenForEvent("ms_becameghost", HiServerOnChangeGhost)
-        inst:ListenForEvent("ms_respawnedfromghost", HiServerOnChangeGhost)
+        HookHealthSetters(replica)
     end
     if not GLOBAL.TheNet:IsDedicated() then
         -- Keep the previous health values for client-side damage numbers.
@@ -376,44 +396,28 @@ local function InitPrefab(inst)
         inst:ListenForEvent("mouseout", HiClientOnMouseOut)
         inst:ListenForEvent("hiOnCurrentHealthDirty", HiClientOnHealthDirty)
         inst:ListenForEvent("hiOnMaxHealthDirty", HiClientOnHealthDirty)
-        inst:ListenForEvent("hiOnCombatTargetDirty", HiClientOnStateDirty)
-        inst:ListenForEvent("hiOnFollowTargetDirty", HiClientOnStateDirty)
-        inst:ListenForEvent("hiOnCurrentRiderGuidDirty", HiClientOnCurrentRiderGuidDirty)
+        inst:ListenForEvent("hiOnCombatDirty", HiClientOnStateDirty)
+        inst:ListenForEvent("hiOnRiderDirty", HiClientOnRiderDirty)
         inst:ListenForEvent("hiOnIsInInventoryDirty", HiOnIsInInventoryDirty)
         inst:ListenForEvent("hiOnIsBeingDomesticatedDirty", HiClientOnStateDirty)
-        inst:ListenForEvent("hiOnIsGhostDirty", HiClientOnStateDirty)
     end
-end
+end)
 
-AddPrefabPostInitAny(InitPrefab)
-
-AddComponentPostInit("combat", function(self, inst)
+AddComponentPostInit("health", function(health, inst)
     if GLOBAL.TheWorld.ismastersim then
-        InitPrefab(inst)
-        HookComponentRemoval(self, HiServerOnCombatTargetChanged)
-        if not inst._hiCombatEventsRegistered then
-            inst:ListenForEvent("newcombattarget", HiServerOnCombatTargetChanged)
-            inst:ListenForEvent("droppedtarget", HiServerOnCombatTargetChanged)
-            inst._hiCombatEventsRegistered = true
+        HookComponentRemoval(health, HiServerOnHealthRemoved)
+        HiServerSyncMaxHealth(health)
+        HiServerSyncCurrentHealth(health, true)
+        for name, state in GLOBAL.pairs(states) do
+            local component = inst.components[name]
+            if component then
+                WatchState(inst, component, state)
+            end
         end
-        HiServerOnCombatTargetChanged(inst)
-    end
-end)
-AddComponentPostInit("health", function(self, inst)
-    if GLOBAL.TheWorld.ismastersim then
-        InitPrefab(inst)
-        HookComponentRemoval(self, HiServerOnHealthRemoved)
-        HiServerProcessHealthComponent(self)
-    end
-end)
-AddComponentPostInit("domesticatable", function(self, inst)
-    if GLOBAL.TheWorld.ismastersim then
-        InitPrefab(inst)
-        inst._hiIsBeingDomesticatedReplicated:set(self.domestication > 0)
     end
 end)
 
--- Settings up user configuration in-game widget. Client only
+-- Client UI and native replica updates
 
 if not GLOBAL.TheNet:IsDedicated() then
     local HiSettingsScreen = require "widgets/hi_settings_screen"
@@ -435,6 +439,10 @@ if not GLOBAL.TheNet:IsDedicated() then
 
     AddSimPostInit(function()
         GLOBAL.TheWorld:ListenForEvent("playeractivated", HiClientOnPlayerActivated)
+        -- Native combat and follower replicas expose getters but no dirty events.
+        GLOBAL.TheWorld:DoPeriodicTask(0.2, function()
+            GLOBAL.HI_SETTINGS:RefreshTargetStates()
+        end)
         AddClassPostConstruct("screens/redux/pausescreen", function(self)
             AddSettingsButton(self)
             local buildMenu = self.BuildMenu

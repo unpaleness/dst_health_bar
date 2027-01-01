@@ -131,6 +131,14 @@ function HiSettings:UpdateWidgets()
     end
 end
 
+-- Combat and follower replicas have no dirty event. Share one client timer
+-- across all bars, including those sleeping outside combat.
+function HiSettings:RefreshTargetStates()
+    for _, widget in pairs(self.cached_hp_widgets) do
+        widget:UpdateState()
+    end
+end
+
 function HiSettings:Save()
     TheSim:SetPersistentString(SETTINGS_FILE, json.encode(self.data), true)
 end
